@@ -1,4 +1,4 @@
-# `aima-javascript`
+# aima-javascript [![license](https://img.shields.io/github/license/aimacode/aima-javascript)](LICENSE)
 
 Visualizations of concepts from the book *[Artificial Intelligence: A Modern Approach](https://aima.cs.berkeley.edu)*, and JavaScript code for its algorithms. Unlike aima-python, aima-java, and other sibling projects, this project is primarily about the visualizations and secondarily about the code.
 
