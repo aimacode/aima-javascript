@@ -278,6 +278,10 @@ Some Javascript visualizations that I admire, and would like to see similar kind
 Every pull request to the library must pass `npm test` (the CI runs it on Node 22); open one pull request per change.
 The visualizations have their own guide in [the wiki](https://github.com/aimacode/aima-javascript/wiki/How-to-Contribute), and [CONTRIBUTING.md](CONTRIBUTING.md) sums up both.
 
+## Authors
+
+In order of the lines they wrote in the current files: Donato Meoli, Rishav Agarwal, regalhotpocket, Jason Maa, Alireza Alidousti, Peter Norvig, Alex, Amit Patel, Ghost---Shadow, Prakamya Mishra; see also [all the contributors](https://github.com/aimacode/aima-javascript/graphs/contributors).
+
 ## Other aimacode projects
 
 [`aima-python`](https://github.com/aimacode/aima-python) · [`aima-java`](https://github.com/aimacode/aima-java) · [`aima-csharp`](https://github.com/aimacode/aima-csharp) · [`aima-scala`](https://github.com/aimacode/aima-scala) · [`aima-julia`](https://github.com/aimacode/aima-julia) · [`aima-lisp`](https://github.com/aimacode/aima-lisp) · [`aima-pseudocode`](https://github.com/aimacode/aima-pseudocode) · [`aima-exercises`](https://github.com/aimacode/aima-exercises) · [`aima-data`](https://github.com/aimacode/aima-data) · [`aima-glossary`](https://github.com/aimacode/aima-glossary)

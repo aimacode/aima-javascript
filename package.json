@@ -2,6 +2,18 @@
   "name": "aima",
   "version": "0.1.0",
   "description": "JavaScript code for the book Artificial Intelligence: A Modern Approach",
+  "author": "Donato Meoli",
+  "contributors": [
+    "Rishav Agarwal",
+    "regalhotpocket",
+    "Jason Maa",
+    "Alireza Alidousti",
+    "Peter Norvig",
+    "Alex",
+    "Amit Patel",
+    "Ghost---Shadow",
+    "Prakamya Mishra"
+  ],
   "type": "module",
   "main": "aima/index.js",
   "scripts": {
