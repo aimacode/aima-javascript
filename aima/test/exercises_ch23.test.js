@@ -309,4 +309,38 @@ test('ch23_ex21: the most probable path of the phone HMM for [m]', () => {
   assert.ok(Math.abs(expected - 1.33358e-5) < 1e-10);
   // viterbi gives the probability of the best path divided by P(C1) = 0.5
   close(probabilities.at(-1) * 0.5, expected);
+  // as in the community answer: the Viterbi messages, the 5 possible paths, the second best, the total
+  // probability, and the best path ending in Final
+  assert.deepEqual(probabilities.map((m) => Math.round(m * 0.5 * 1e9) / 1e9), [0.5, 0.03, 0.0042, 0.002646, 0.00166698, 0.000083349, 0.000013336]);
+  const paths = [];
+  for (let m = 0; m < 5 ** ev.length; m++) { const p = joint(ev.map((_, i) => states[Math.floor(m / 5 ** i) % 5])); if (p > 0) paths.push(p); }
+  paths.sort((a, b) => b - a);
+  assert.equal(paths.length, 5);
+  assert.equal(paths[1].toFixed(8), '0.00000667');
+  assert.equal(paths.reduce((a, b) => a + b).toFixed(7), '0.0000213');
+  assert.equal((best * 0.6).toFixed(8), '0.00000800');
+});
+
+// 23-Natural-Language-For-Communication/ex_19
+test('ch23_ex19: the distortions of a phrase-based translation sum to END(f_n) - N', () => {
+  // d_i = START(f_i) - END(f_{i-1}) - 1, for the French spans [start, end] of the phrases f_1..f_n listed in
+  // the order of the English phrases
+  const distortions = (spans) => { const ends = [0, ...spans.map(([, e]) => e)]; return spans.map(([st], i) => st - ends[i] - 1); };
+  const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+  // Figure 23.13: Il y a un (1-4), malodorant (6), wumpus (5), qui dort (7-8), à 2 2 (9-11)
+  const figure = [[1, 4], [6, 6], [5, 5], [7, 8], [9, 11]];
+  assert.ok(String(distortions(figure)) === '0,1,-2,1,0' && sum(distortions(figure)) === 0);
+  // "the red car" -> "la voiture rouge": la (1), rouge (3), voiture (2)
+  const redCar = [[1, 1], [3, 3], [2, 2]];
+  assert.ok(String(distortions(redCar)) === '0,1,-2' && sum(distortions(redCar)) === -1); // as in the community answer
+  // in general the sum is END(f_n) - N
+  const lengths = [1, 2, 1, 3];
+  const permutations = (xs) => (xs.length ? xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((r) => [x, ...r])) : [[]]);
+  for (const perm of permutations([0, 1, 2, 3])) {
+    const starts = {};
+    let pos = 1;
+    for (const k of perm) { starts[k] = pos; pos += lengths[k]; } // French order
+    const spans = [0, 1, 2, 3].map((k) => [starts[k], starts[k] + lengths[k] - 1]);
+    assert.equal(sum(distortions(spans)), spans[3][1] - sum(lengths)); // as in the community answer
+  }
 });

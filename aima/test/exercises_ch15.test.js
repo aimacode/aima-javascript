@@ -40,6 +40,18 @@ test('ch15_ex2: rain under endless umbrellas rises to a fixed point; forecasts c
     gap = Math.abs(pk - 0.5);
   }
   assert.ok(gap < 1e-3);
+  // as in the community answer: the filtered values, the fixed point and the forecasts
+  let g = hmm.prior;
+  const firsts = [1, 2, 3].map(() => (g = forward(hmm, g, true))[0].toFixed(3));
+  assert.deepEqual(firsts, ['0.818', '0.883', '0.895']);
+  assert.equal(p.toFixed(4), '0.8967');
+  close(p, (-0.05 + Math.sqrt(0.3049)) / 0.56, 1e-12);
+  let h = forward(hmm, forward(hmm, [0.5, 0.5], true), true);
+  assert.equal(h[0].toFixed(4), '0.8834');
+  const forecast = [];
+  for (let k = 0; k < 20; k++) { h = [h[0] * 0.7 + h[1] * 0.3, h[0] * 0.3 + h[1] * 0.7]; forecast.push(h[0]); }
+  assert.deepEqual(forecast.slice(0, 8).map((x) => x.toFixed(4)), ['0.6533', '0.5613', '0.5245', '0.5098', '0.5039', '0.5016', '0.5006', '0.5003']);
+  forecast.forEach((x, i) => close(x, 0.5 + 0.38336 * 0.4 ** (i + 1), 1e-5));
 });
 
 // An HMM whose transitions are not symmetric
@@ -156,6 +168,15 @@ test('ch15_ex14: the Kalman variance converges to the positive fixed point', () 
     const vs = est.map(([, c]) => c[0][0]), target = root(1, sx, -sx * sz);
     for (let i = 1; i < vs.length; i++) assert.ok(Math.abs(vs[i] - target) <= Math.abs(vs[i - 1] - target) + 1e-15);
   }
+  // as in the community answer: sigma_t^2 from sigma_0^2 = 1 at t = 1, 2, 3, 5, 10, and the limit
+  const table = [[[1, 1], [0.667, 0.625, 0.619, 0.618, 0.618, 0.618]], [[4, 1], [0.833, 0.829, 0.828, 0.828, 0.828, 0.828]],
+    [[1, 4], [1.333, 1.474, 1.528, 1.557, 1.562, 1.562]], [[0.01, 1], [0.502, 0.339, 0.259, 0.181, 0.120, 0.095]],
+    [[1, 0.01], [0.00995, 0.00990, 0.00990, 0.00990, 0.00990, 0.00990]]];
+  for (const [[sx, sz], row] of table) {
+    const est = kalmanFilter(new KalmanFilter([[1]], [[1]], [[sx]], [[sz]]), [0], [[1]], Array(10).fill(0));
+    const vs = est.map(([, c]) => c[0][0]), digits = sz < 0.1 ? 5 : 3;
+    assert.deepEqual([vs[0], vs[1], vs[2], vs[4], vs[9], root(1, sx, -sx * sz)].map((v) => v.toFixed(digits)), row.map((v) => v.toFixed(digits)));
+  }
 });
 
 // The sleep DBN of exercise 15.15 and its HMM with one observation of four symbols
@@ -219,6 +240,10 @@ test('ch15_ex18: red eyes and sleeping in class every day: filtering converges t
   closeAll(forward(hmm, [p, 1 - p], symbol(T, T)), [p, 1 - p], 1e-12);
   close(values[9], p, 1e-6);
   for (let i = 1; i < values.length; i++) assert.ok(Math.abs(values[i] - p) <= Math.abs(values[i - 1] - p));
+  // as in the community answer: the filtered values from P(es_0) = 0.7, and the fixed point
+  assert.deepEqual(values.slice(0, 4).map((v) => v.toFixed(4)), ['0.1503', '0.0541', '0.0442', '0.0433']);
+  assert.equal(p.toFixed(4), '0.0432');
+  close(p, (0.143 - Math.sqrt(0.018169)) / 0.19, 1e-12);
 });
 
 // Variable elimination in the given order; returns P(X = true | e) and the size of the largest factor made

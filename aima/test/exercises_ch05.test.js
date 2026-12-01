@@ -4,6 +4,7 @@ import {
   mulberry32, minmaxDecision, expectMinmax, alphaBetaSearch, alphaBetaCutoffSearch, randomPlayer,
   Game, StochasticGame, Fig52Game, TicTacToe,
 } from '../games.js';
+import { EightPuzzle } from '../search.js';
 
 /** The exact minimax value of state to player, searching to the leaves. */
 function minimaxValue(game, state, player) {
@@ -47,18 +48,52 @@ class PursuitEvasion extends Game {
   }
 }
 
+// 5-Adversarial-Search/ex_2
+test('ch05_ex2: the 8-puzzle state space is bipartite', () => {
+  const goal = [1, 2, 3, 4, 5, 6, 7, 8, 0], puzzle = new EightPuzzle(goal);
+  const distance = new Map([[goal.join(''), 0]]), queue = [goal];
+  const neighbors = (state) => puzzle.actions(state).map((a) => puzzle.result(state, a));
+  for (let h = 0; h < queue.length; h++) {
+    for (const child of neighbors(queue[h])) {
+      if (!distance.has(child.join(''))) { distance.set(child.join(''), distance.get(queue[h].join('')) + 1); queue.push(child); }
+    }
+  }
+  assert.equal(distance.size, 181440); // 9!/2, as in the community answer
+  assert.equal(distance.size ** 2, 32920473600); // as in the community answer
+  // bipartite, as in the community answer
+  assert.ok(queue.every((s) => neighbors(s).every((n) => Math.abs(distance.get(n.join('')) - distance.get(s.join(''))) === 1)));
+  // as in the community answer
+  assert.ok(queue.filter((s) => distance.get(s.join('')) === 2).every((s) => neighbors(s).some((n) => distance.get(n.join('')) === 3)));
+});
+
 // 5-Adversarial-Search/ex_3
-test('ch05_ex3: pursuit-evasion, alpha-beta and minimax agree; on a tree the pursuer always catches', () => {
-  const cyclic = new PursuitEvasion([['a', 'b'], ['b', 'c'], ['c', 'd'], ['d', 'a'], ['b', 'e'], ['e', 'd']], 'b', 'd', 7);
-  const path = new PursuitEvasion([['a', 'b'], ['b', 'c'], ['c', 'd'], ['c', 'e']], 'a', 'd', 9);
-  for (const g of [cyclic, path]) {
+test('ch05_ex3: pursuit-evasion on the map of the figure, alpha-beta and minimax agree', () => {
+  // the map of the figure: the path a-b-c-d, with e and f hanging from d
+  const edges = [['a', 'b'], ['b', 'c'], ['c', 'd'], ['d', 'e'], ['d', 'f']];
+  for (const [p, e] of [['a', 'f'], ['b', 'e'], ['a', 'd']]) {
+    const g = new PursuitEvasion(edges, p, e, 6);
     const root = minimaxValue(g, g.initial, 'P');
     for (const choose of [minmaxDecision, alphaBetaSearch]) {
       assert.equal(minimaxValue(g, g.result(g.initial, choose(g.initial, g)), 'P'), root);
     }
   }
-  // on the tree map the pursuer catches the evader within the bound
-  assert.ok(minimaxValue(path, path.initial, 'P') > -(path.maxDepth + 1));
+  // P on b, E on d: the root is worth -4 and P moves to c; cc is -2, de and df are -4,
+  // as in the community answer
+  const g = new PursuitEvasion(edges, 'b', 'd', 10);
+  assert.equal(minimaxValue(g, g.initial, 'P'), -4);
+  assert.equal(minmaxDecision(g.initial, g), 'c');
+  assert.equal(alphaBetaSearch(g.initial, g), 'c');
+  assert.equal(minimaxValue(g, { p: 'c', e: 'd', toMove: 'E', depth: 1 }, 'P'), -4);
+  assert.equal(g.utility({ p: 'c', e: 'c', toMove: 'P', depth: 2 }, 'P'), -2);
+  assert.equal(minimaxValue(g, { p: 'd', e: 'e', toMove: 'E', depth: 3 }, 'P'), -4);
+  assert.equal(minimaxValue(g, { p: 'd', e: 'f', toMove: 'E', depth: 3 }, 'P'), -4);
+  // on a map with a cycle the evader can run around it forever
+  const cyclic = new PursuitEvasion([['a', 'b'], ['b', 'c'], ['c', 'd'], ['d', 'a'], ['b', 'e'], ['e', 'd']], 'b', 'd', 7);
+  const root = minimaxValue(cyclic, cyclic.initial, 'P');
+  for (const choose of [minmaxDecision, alphaBetaSearch]) {
+    assert.equal(minimaxValue(cyclic, cyclic.result(cyclic.initial, choose(cyclic.initial, cyclic)), 'P'), root);
+  }
+  assert.equal(root, -(cyclic.maxDepth + 1));
 });
 
 // 5-Adversarial-Search/ex_7
@@ -98,7 +133,7 @@ class LineGame extends Game {
 
 /** The value to A of every state reachable in a game with loops, by retrograde analysis
  * (states never resolved are draws by endless play, value 0). */
-function loopAwareValue(game) {
+function loopAwareValues(game) {
   const key = (s) => JSON.stringify(s);
   const states = new Map(), stack = [game.initial];
   while (stack.length) {
@@ -121,12 +156,17 @@ function loopAwareValue(game) {
       changed = true;
     }
   }
-  return value.get(key(game.initial)) ?? 0;
+  return value;
 }
+const loopAwareValue = (game) => loopAwareValues(game).get(JSON.stringify(game.initial)) ?? 0;
 
 // 5-Adversarial-Search/ex_8
 test('ch05_ex8: the n-square line game is won by A for even n and lost for odd n', () => {
   for (let n = 3; n <= 8; n++) assert.equal(loopAwareValue(new LineGame(n)), n % 2 === 0 ? 1 : -1, `n = ${n}`);
+  // the backed-up values of the tree for n = 4, as in the community answer
+  const values = loopAwareValues(new LineGame(4)), v = (toMove, a, b) => values.get(JSON.stringify({ a, b, toMove }));
+  assert.deepEqual([v('A', 1, 4), v('B', 2, 4), v('A', 2, 3)], [1, 1, 1]);
+  assert.deepEqual([v('B', 1, 3), v('A', 1, 2), v('B', 3, 2)], [-1, -1, -1]);
 });
 
 /** 3X2 + X1 - (3O2 + O1) on a 3x3 tic-tac-toe board, +-100 when a side has three in a row. */
@@ -157,6 +197,12 @@ test('ch05_ex9: depth-2 alpha-beta with the X1/X2/O1/O2 evaluation, and the coun
   const move = alphaBetaCutoffSearch(s0, ttt, 1, null, evalXO);
   assert.equal(backed(move), best);
   assert.deepEqual(move, [2, 2]);
+  // the twelve positions at depth 2, and the backed-up values, as in the community answer
+  const depth2 = [[[2, 2], [1, 1], 1], [[2, 2], [1, 2], 2], [[1, 1], [1, 2], 1], [[1, 1], [1, 3], 0], [[1, 1], [2, 2], -1],
+    [[1, 1], [2, 3], 1], [[1, 1], [3, 3], 0], [[1, 2], [1, 1], -1], [[1, 2], [2, 2], -2], [[1, 2], [2, 1], 0],
+    [[1, 2], [3, 1], -1], [[1, 2], [3, 2], 0]];
+  for (const [x, o, expected] of depth2) assert.equal(evalXO(ttt.result(ttt.result(s0, x), o)), expected, `${x} ${o}`);
+  assert.deepEqual([backed([2, 2]), backed([1, 1]), backed([1, 2])], [1, -1, -2]);
   // the number of distinct games, counted by full enumeration (memoised on the board)
   const memo = new Map();
   const count = (s) => {
@@ -180,6 +226,27 @@ test('ch05_ex10: with no winning sets the game tree has sum over k of N!/(N-k)! 
     for (let k = 0; k <= N; k++) { expected += term; term *= N - k; }
     assert.equal(nodes(g.initial), expected, `N = ${N}`);
   }
+  // as in the community answer
+  const counts = [1, 2, 3, 4, 5, 6].map((N) => {
+    const g = new TicTacToe(N, 1, N + 1), nodes = (s) => 1 + (g.terminalTest(s) ? 0 : g.actions(s).reduce((t, a) => t + nodes(g.result(s, a)), 0));
+    return nodes(g.initial);
+  });
+  assert.deepEqual(counts, [2, 5, 16, 65, 326, 1957]);
+  // with the winning sets {0, 1} and {2, 3} on 5 squares the tree shrinks to 262 nodes, as in the community answer
+  const winning = [[0, 1], [2, 3]];
+  const count = (board, toMove) => {
+    const mine = (p) => Object.keys(board).filter((k) => board[k] === p).map(Number);
+    const free = [0, 1, 2, 3, 4].filter((k) => !(k in board));
+    if (['X', 'O'].some((p) => winning.some((w) => w.every((k) => mine(p).includes(k)))) || !free.length) return 1;
+    return 1 + free.reduce((t, k) => t + count({ ...board, [k]: toMove }, toMove === 'X' ? 'O' : 'X'), 0);
+  };
+  assert.equal(count({}, 'X'), 262);
+  // the largest N searchable at 100 N instructions per node and 2e9 instructions per second, in 1 s, 1 min
+  // and 1 h, visiting every node or the square root of them, as in the community answer
+  const size = (n) => { let t = 0, term = 1; for (let k = 0; k <= n; k++) { t += term; term *= n - k; } return t; };
+  const largest = (seconds, visited) => Math.max(...Array.from({ length: 39 }, (_, i) => i + 1).filter((n) => visited(size(n)) * 100 * n <= 2e9 * seconds));
+  assert.deepEqual([1, 60, 3600].map((t) => largest(t, (x) => x)), [9, 11, 12]);
+  assert.deepEqual([1, 60, 3600].map((t) => largest(t, Math.sqrt)), [14, 17, 20]);
 });
 
 // 5-Adversarial-Search/ex_11
@@ -289,6 +356,12 @@ test('ch05_ex18: expectiminimax on the trivial chance game, and pruning with bou
   // without bounds only the eighth leaf is pruned (by the min node), with values in [-2, 2] more are
   assert.equal(free.leaves, 7);
   assert.ok(bounded.leaves < 7);
+  // as in the community answer: the internal values, and the leaves 6, 7 and 8 pruned, since Star1
+  // searches each child of a chance node with its own window (the leaves are searched from left to
+  // right, so the 5 evaluated are the first 5)
+  assert.deepEqual(tree.children.flatMap((c) => c.outcomes.map(([, m]) => emmValue(m))), [2, 1, 0, -1]);
+  assert.deepEqual(values, [1.5, -0.5]);
+  assert.equal(bounded.leaves, 5);
 });
 
 /** A seeded random tree: max over chance over min over chance over leaves in [-1, 1]. */
@@ -303,6 +376,7 @@ function randomChanceTree(rng, b = 3) {
 // 5-Adversarial-Search/ex_19
 test('ch05_ex19: *-alpha-beta returns the expectiminimax value evaluating no more leaves', () => {
   const rng = mulberry32(19);
+  let total = 0, saved = 0;
   for (let i = 0; i < 20; i++) {
     const t = randomChanceTree(rng);
     const full = { leaves: 0 }, pruned = { leaves: 0 };
@@ -310,7 +384,12 @@ test('ch05_ex19: *-alpha-beta returns the expectiminimax value evaluating no mor
     assert.ok(Math.abs(exact - emmValue(t)) < 1e-12);
     assert.ok(Math.abs(star1(t, -Infinity, Infinity, -1, 1, pruned) - exact) < 1e-12);
     assert.ok(pruned.leaves <= full.leaves);
+    total += full.leaves;
+    saved += full.leaves - pruned.leaves;
   }
+  // the bounds on the leaves prune some of them (aima-python prunes 617 of 1970 on its trees, drawn
+  // with another generator)
+  assert.ok(saved > 0 && saved < total, `${saved} of ${total}`);
 });
 
 // 5-Adversarial-Search/ex_20
@@ -326,4 +405,56 @@ test('ch05_ex20: a positive linear transformation of the leaves keeps the expect
     const t2 = transform(t, a, b);
     assert.equal(expectMinmax(t2, new ChanceTree(t2)), move);
   }
+});
+
+// 5-Adversarial-Search/ex_15
+test('ch05_ex15: with perfect move ordering alpha-beta examines b^ceil(m/2) + b^floor(m/2) - 1 leaves', () => {
+  // as in the community answer: with perfect move ordering alpha-beta examines
+  // b^ceil(m/2) + b^floor(m/2) - 1 leaves of a uniform tree of branching b and depth m
+  class OrderedTree extends Game {
+    constructor(b, m, rng) {
+      super();
+      Object.assign(this, { b, m, leaves: 0, value: new Map(), order: new Map(), initial: [] });
+      const build = (path) => {
+        if (path.length === m) { this.value.set(String(path), rng()); return this.value.get(String(path)); }
+        const vals = Array.from({ length: b }, (_, i) => build([...path, i]));
+        const max = path.length % 2 === 0;
+        this.value.set(String(path), max ? Math.max(...vals) : Math.min(...vals));
+        this.order.set(String(path), [...vals.keys()].sort((i, j) => (max ? vals[j] - vals[i] : vals[i] - vals[j])));
+        return this.value.get(String(path));
+      };
+      build([]);
+    }
+    actions(s) { return s.length < this.m ? this.order.get(String(s)) : []; }
+    result(s, move) { return [...s, move]; }
+    utility(s) { this.leaves++; return this.value.get(String(s)); }
+    terminalTest(s) { return s.length === this.m; }
+    toMove(s) { return s.length % 2 === 0 ? 'MAX' : 'MIN'; }
+  }
+  for (const [b, m] of [[2, 3], [3, 4], [3, 5], [4, 4], [2, 8]]) {
+    const game = new OrderedTree(b, m, mulberry32(b * 10 + m));
+    const move = alphaBetaSearch(game.initial, game);
+    assert.equal(game.value.get(String([move])), game.value.get(''));
+    assert.equal(game.leaves, b ** Math.ceil(m / 2) + b ** Math.floor(m / 2) - 1, `b = ${b}, m = ${m}`);
+  }
+});
+
+// 5-Adversarial-Search/ex_16
+test('ch05_ex16: a transposition table of 1 GB', () => {
+  // as in the community answer: 16-byte entries in 1 GB, nodes in three minutes, evaluations per disk seek
+  const entries = 2 ** 30 / 16;
+  assert.ok(entries === 2 ** 26 && (entries / 1e7).toFixed(1) === '6.7');
+  const nodes = 5e6 * 180;
+  assert.ok(nodes === 9e8 && Math.round(nodes / entries) === 13);
+  assert.ok(Math.abs(10e-3 * 5e6 - 5e4) < 1e-6 && Math.round(0.1e-3 * 5e6) === 500);
+});
+
+// 5-Adversarial-Search/ex_17
+test('ch05_ex17: a transposition table of 2 GB', () => {
+  // as in the community answer: 16-byte entries in 2 GB, nodes in three minutes, evaluations per disk seek
+  const entries = 2 ** 31 / 16;
+  assert.ok(entries === 2 ** 27 && (entries / 1e8).toFixed(2) === '1.34');
+  const nodes = 1e7 * 180;
+  assert.ok(nodes === 1.8e9 && Math.round(nodes / entries) === 13);
+  assert.ok(Math.abs(10e-3 * 1e7 - 1e5) < 1e-6 && Math.round(0.1e-3 * 1e7) === 1000);
 });

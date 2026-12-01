@@ -52,6 +52,26 @@ test('ch17_ex1: Up, Up, Right, Right, Right from (1,1), exact and simulated', ()
   const dist = checkPropagation([NORTH, NORTH, EAST, EAST, EAST], 1);
   // the intended path reaches the +1 square with probability at least 0.8^5
   assert.ok(dist.get('3,2') >= 0.8 ** 5);
+  // straight up and right (0.8^5) or around the bottom by four slips and a final move
+  assert.ok(Math.abs(dist.get('3,2') - (0.8 ** 5 + 0.1 ** 4 * 0.8)) < 1e-12);
+  // as in the community answer, in the (column, row) coordinates of the book, from (1,1)
+  const expected = { '1,1': '0.02462', '1,2': '0.18054', '1,3': '0.02524', '2,1': '0.02824', '2,3': '0.06224', '3,1': '0.02627',
+    '3,2': '0.04443', '3,3': '0.17994', '4,1': '0.08672', '4,2': '0.01400', '4,3': '0.32776' };
+  assert.deepEqual(Object.fromEntries([...dist].map(([st, p]) => [st.split(',').map((v) => Number(v) + 1).join(','), p.toFixed(5)])), expected);
+});
+
+// 17-Making-Complex-Decision/ex_4
+test('ch17_ex4: the maximum reward of a sequence is not additive, but it is on augmented states', () => {
+  const R = { a: 5, b: 1, c: 3 }, uMax = (seq) => Math.max(...seq.map((x) => R[x]));
+  const first = ['a', ...Array(10).fill('b')], second = ['a', ...Array(10).fill('c')];
+  assert.ok(uMax(first) === 5 && uMax(second) === 5); // as in the community answer: indifferent
+  assert.ok(uMax(first.slice(1)) === 1 && uMax(second.slice(1)) === 3); // as in the community answer: tails differ
+  // on augmented states (s, max so far), additive rewards m' - m telescope to the maximum
+  for (const seq of [first, second, ['b', 'c', 'a', 'b'], ['c', 'b', 'b']]) {
+    let m = R[seq[0]], total = R[seq[0]];
+    for (const x of seq.slice(1)) { const mNew = Math.max(m, R[x]); total += mNew - m; m = mNew; }
+    assert.equal(total, uMax(seq)); // as in the community answer
+  }
 });
 
 // 17-Making-Complex-Decision/ex_2
@@ -124,6 +144,20 @@ test('ch17_ex6: R(s,a,s\'), R(s,a) and R(s) formulations share the optimal polic
 
 const policyKey = (mdp, pi) => JSON.stringify(mdp.toArrows(pi));
 
+// 17-Making-Complex-Decision/ex_8
+test('ch17_ex8: the max is a non-expansion, so the Bellman update is a contraction by gamma', () => {
+  const mdp = env, rng = mulberry32(8), u = (a, b) => a + (b - a) * rng();
+  const bellman = (U) => new Map([...mdp.states].map((s) => [s, mdp.R(s) + mdp.gamma * Math.max(...[...mdp.actions(s)]
+    .map((a) => mdp.T(s, a).reduce((sum, [p, s1]) => sum + p * U.get(s1), 0)))]));
+  for (let i = 0; i < 100; i++) {
+    const f = [0, 1, 2, 3].map(() => u(-5, 5)), g = [0, 1, 2, 3].map(() => u(-5, 5));
+    assert.ok(Math.abs(Math.max(...f) - Math.max(...g)) <= Math.max(...f.map((x, k) => Math.abs(x - g[k]))) + 1e-12); // part (a)
+    const U = new Map([...mdp.states].map((s) => [s, u(-3, 3)])), V = new Map([...mdp.states].map((s) => [s, u(-3, 3)]));
+    const BU = bellman(U), BV = bellman(V), dist = Math.max(...[...mdp.states].map((s) => Math.abs(U.get(s) - V.get(s))));
+    assert.ok(Math.max(...[...mdp.states].map((s) => Math.abs(BU.get(s) - BV.get(s)))) <= mdp.gamma * dist + 1e-12); // as in the community answer
+  }
+});
+
 // 17-Making-Complex-Decision/ex_7
 test('ch17_ex7: the optimal 4x3 policy changes only at a few thresholds of the living reward', () => {
   const policy = (r) => {
@@ -152,6 +186,20 @@ test('ch17_ex7: the optimal 4x3 policy changes only at a few thresholds of the l
     const p = policy(a);
     for (let k = 1; k <= 3; k++) assert.equal(policy(a + ((b - a) * k) / 3), p);
   }
+  // as in the community answer: the policy in (1,1), (2,1), (3,1), (4,1), (3,2) inside each range of R
+  // (thresholds -1.6497, -1.5643, -0.7311, -0.4526, -0.0850, -0.0448, -0.0274, -0.0221), with gamma ~ 1
+  const names = new Map([[NORTH, 'Up'], [SOUTH, 'Down'], [WEST, 'Left'], [EAST, 'Right']]);
+  const grid = (r) => new GridMDP([[r, r, r, +1], [r, null, r, -1], [r, r, r, r]], [[3, 2], [3, 1]], [0, 0], 0.999999);
+  const table = [[-1.8, 'Right Right Right Up Right'], [-1.6, 'Right Right Right Up Up'], [-1.1, 'Right Right Up Up Up'],
+    [-0.6, 'Up Right Up Up Up'], [-0.27, 'Up Right Up Left Up'], [-0.065, 'Up Left Up Left Up'], [-0.036, 'Up Left Left Left Up'],
+    [-0.025, 'Up Left Left Left Left'], [-0.012, 'Up Left Left Down Left']];
+  for (const [r, row] of table) {
+    const mdp = grid(r), pi = bestPolicy(mdp, valueIteration(mdp, 1e-6));
+    assert.equal(['0,0', '1,0', '2,0', '3,0', '2,1'].map((st) => names.get(pi.get(st))).join(' '), row, String(r));
+    assert.deepEqual(['0,1', '0,2', '1,2', '2,2'].map((st) => names.get(pi.get(st))), ['Up', 'Right', 'Right', 'Right']);
+  }
+  const mdp = grid(-0.06), U = valueIteration(mdp, 1e-6);
+  assert.deepEqual([NORTH, WEST].map((a) => expectedUtility(a, '2,0', U, mdp).toFixed(3)), ['0.568', '0.509']);
 });
 
 /** The game of the line from Figure 5.17 generalised to n squares (see ch05_ex8). */
@@ -195,6 +243,11 @@ test('ch17_ex9: two-player value iteration on the line game reaches the minimax 
     // the greedy policy at the start keeps that value
     const best = moves(start).reduce((x, y) => (U.get(key(y)) > U.get(key(x)) ? y : x));
     assert.equal(U.get(key(best)), U.get(key(start)));
+    // as in the community answer: the final U_A / U_B of the nonterminal states for n = 4
+    if (n === 4) {
+      const expected = { '1,4': [1, -1], '2,4': [1, 1], '3,4': [1, 1], '1,3': [-1, -1], '2,3': [1, -1], '1,2': [-1, -1], '3,2': [1, -1] };
+      for (const [ab, values] of Object.entries(expected)) assert.deepEqual([U.get(`${ab},A`), U.get(`${ab},B`)], values, ab);
+    }
   }
 });
 
@@ -209,6 +262,20 @@ test('ch17_ex10: value and policy iteration agree on the 3x3 world for every r',
       const q = (a) => expectedUtility(a, s, U, mdp);
       assert.ok(Math.abs(q(vi.get(s)) - q(pi.get(s))) < 1e-3, `r = ${r}, ${s}`);
     }
+  }
+  // as in the community answer: policies (top row first) and utilities
+  const arrows = new Map([[NORTH, '^'], [SOUTH, 'v'], [WEST, '<'], [EAST, '>'], [null, '.'], [undefined, '.']]);
+  const table = [[-100, '> > . v > ^ > > ^', [-103.16, 8.46, 10, 3.51, 7.11, 8.46, 4.37, 5.79, 6.97]],
+    [-3, '> > . > > ^ > > ^', [4.72, 8.46, 10, 5.56, 7.11, 8.46, 4.59, 5.79, 6.97]],
+    [0, '> > . ^ ^ ^ ^ ^ ^', [8.21, 8.48, 10, 6.90, 7.23, 8.48, 5.61, 5.98, 7.00]],
+    [3, '^ < . ^ < v ^ < <', [251.36, 246.45, 10, 246.45, 242.14, 230.64, 241.67, 237.93, 233.38]]];
+  const cells = [2, 1, 0].flatMap((y) => [0, 1, 2].map((x) => `${x},${y}`));
+  for (const [r, policy, utilities] of table) {
+    const mdp = new GridMDP([[r, -1, +10], [-1, -1, -1], [-1, -1, -1]], [[2, 2]], [0, 0], 0.99);
+    const U = valueIteration(mdp, 1e-8), pi = bestPolicy(mdp, U);
+    if (r === 3 && pi.get('0,2') === WEST) pi.set('0,2', NORTH); // Up and Left into the corner tie
+    assert.equal(cells.map((c) => arrows.get(pi.get(c))).join(' '), policy, String(r));
+    assert.deepEqual(cells.map((c) => U.get(c).toFixed(2)), utilities.map((u) => u.toFixed(2)));
   }
 });
 
@@ -257,6 +324,29 @@ test('ch17_ex12: policy iteration from b everywhere agrees with value iteration 
   assert.deepEqual([vi.get('1'), vi.get('2')], ['b', 'a']);
   const Upi = policyEvaluation(pi, new Map([...mdp.states].map((s) => [s, 0])), mdp, 5000);
   for (const s of ['1', '2', '3']) assert.ok(Math.abs(Upi.get(s) - U.get(s)) < 1e-2, s);
+  // as in the community answer: the steps of exact policy iteration (a 2x2 linear system per evaluation)
+  const steps = (gamma, start) => {
+    const out = [];
+    let policy = { ...start };
+    for (;;) {
+      const A = [[1, 0], [0, 1]], rhs = [-1, -2];
+      [1, 2].forEach((st, i) => { for (const [p, s1] of transitions[st][policy[st]]) if (s1 !== '3') A[i][Number(s1) - 1] -= gamma * p; });
+      const det = A[0][0] * A[1][1] - A[0][1] * A[1][0];
+      const u = [(rhs[0] * A[1][1] - A[0][1] * rhs[1]) / det, (A[0][0] * rhs[1] - A[1][0] * rhs[0]) / det];
+      out.push([policy[1] + policy[2], u.map((x) => Math.round(x * 100) / 100)]);
+      const Uv = { 1: u[0], 2: u[1], 3: 0 };
+      const next = Object.fromEntries([1, 2].map((st) => [st, ['a', 'b'].reduce((x, y) => {
+        const q = (act) => transitions[st][act].reduce((sum, [p, s1]) => sum + p * Uv[s1], 0);
+        return q(y) > q(x) ? y : x;
+      })]));
+      if (next[1] === policy[1] && next[2] === policy[2]) return out;
+      policy = next;
+    }
+  };
+  assert.deepEqual(steps(1, { 1: 'b', 2: 'b' }), [['bb', [-10, -20]], ['ba', [-10, -12.5]]]);
+  assert.deepEqual(steps(0.9, { 1: 'a', 2: 'a' }), [['aa', [-14.68, -15.32]], ['bb', [-5.26, -10.53]], ['ba', [-5.26, -7.06]]]);
+  // with gamma = 1 the evaluation of (a, a) is singular
+  assert.ok(Math.abs((1 - 0.2) * (1 - 0.2) - 0.8 * 0.8) < 1e-12);
 });
 
 // 17-Making-Complex-Decision/ex_13
@@ -277,7 +367,13 @@ test('ch17_ex13: simulated returns of the policy-iteration policy match the util
       }
     }
     assert.ok(Math.abs(total / runs - U.get(start)) < 0.05, `${start}: ${total / runs} vs ${U.get(start)}`);
-  }
+  }  // as in the community answer: the utilities of the book (gamma = 1), in book coordinates
+  const book = new GridMDP([[-0.04, -0.04, -0.04, +1], [-0.04, null, -0.04, -1], [-0.04, -0.04, -0.04, -0.04]], [[3, 2], [3, 1]], [0, 0], 0.999999);
+  const Ub = valueIteration(book, 1e-7);
+  const expected = { '1,1': '0.705', '1,2': '0.762', '1,3': '0.812', '2,1': '0.655', '2,3': '0.868', '3,1': '0.611',
+    '3,2': '0.660', '3,3': '0.918', '4,1': '0.388' };
+  assert.deepEqual(Object.fromEntries([...book.states].filter((st) => !book.terminals.has(st))
+    .map((st) => [st.split(',').map((v) => Number(v) + 1).join(','), Ub.get(st).toFixed(3)])), expected);
 });
 
 // 17-Making-Complex-Decision/ex_15
@@ -370,6 +466,8 @@ test('ch17_ex19: rock-paper-scissors-fire-water has value 0', () => {
   assert.ok(guarantees(payoff, row, value));
   // the game is symmetric, so the column strategy also guarantees 0 to the other player
   assert.ok(guarantees(transpose(payoff).map((r) => r.map((x) => -x)), col, -value));
+  // as in the community answer: 1/9 for rock, paper and scissors, 1/3 for fire and water
+  [1 / 9, 1 / 9, 1 / 9, 1 / 3, 1 / 3].forEach((x, i) => assert.ok(Math.abs(row[i] - x) < 1e-6));
 });
 
 // 17-Making-Complex-Decision/ex_20
@@ -394,4 +492,44 @@ test('ch17_ex22: the Fed and the politicians, pure Nash equilibrium and iterated
   }
   assert.deepEqual(eq, [[2, 0]]);
   assert.deepEqual(iteratedDominance(pol, fed), [[2], [0]]);
+  // as in the community answer: (3, 3) is not Pareto optimal, the outcomes better for both are these
+  const better = [];
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) if (fed[i][j] > 3 && pol[i][j] > 3) better.push(`${fed[i][j]},${pol[i][j]}`);
+  assert.deepEqual(better.sort(), ['4,9', '5,5', '6,6', '9,4']);
+});
+
+// 17-Making-Complex-Decision/ex_21
+test('ch17_ex21: the repeated prisoner dilemma with continuation probability X', () => {
+  const refuse = (X) => -1 / (1 - X), testify = (X) => (-5 * X) / (1 - X);
+  const close = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} != ${b}`);
+  close(refuse(0.2), -1.25); // as in the community answer
+  close(testify(0.2), -1.25); // as in the community answer
+  assert.ok(refuse(0.05).toFixed(3) === '-1.053' && testify(0.05).toFixed(3) === '-0.263'); // as in the community answer
+  // the same values by summing the discounted streams of payoffs
+  for (const X of [0.05, 0.2, 0.5]) {
+    let r = 0, t = 0;
+    for (let k = 0; k < 2000; k++) { r += X ** k * -1; if (k) t += X ** k * -5; }
+    close(r, refuse(X));
+    close(t, testify(X));
+  }
+  // the X at which the two are worth the same, by bisection: as in the community answer
+  let a = 0.01, b = 0.9;
+  for (let i = 0; i < 100; i++) { const m = (a + b) / 2; if ((refuse(m) - testify(m) < 0) === (refuse(a) - testify(a) < 0)) a = m; else b = m; }
+  close((a + b) / 2, 0.2);
+});
+
+// 17-Making-Complex-Decision/ex_25
+test('ch17_ex25: the home and visitor teams in the pact of the community answer', () => {
+  const close = (a, b) => assert.ok(Math.abs(a - b) <= 1e-9, `${a} != ${b}`);
+  const expected = (p, q) => [2 * p + 0.22 * (2 * q + (0.9 - q) + 0.1), 2 * (0.78 - p) + 0.22 * (2 * (0.9 - q) + q + 0.1)];
+  const rng = mulberry32(25);
+  for (let i = 0; i < 200; i++) {
+    const p = 0.78 * rng(), q = 0.9 * rng(), [home, visitor] = expected(p, q);
+    close(home, 2 * p + 0.22 * (1 + q)); // as in the community answer
+    close(visitor, 1.56 - 2 * p + 0.22 * (1.9 - q)); // as in the community answer
+    close(home + visitor, 2.198); // as in the community answer
+    const pact = 1 + q > home && 1.9 - q > visitor;
+    assert.equal(pact, 0.039 + 0.39 * q < p && p < 0.39 + 0.39 * q); // as in the community answer
+  }
+  assert.ok((0.039 + 0.39 * 0.45).toFixed(2) === '0.21' && (0.39 * 1.45).toFixed(2) === '0.57'); // as in the community answer
 });

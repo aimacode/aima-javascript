@@ -33,7 +33,15 @@ test('ch22_ex2: segmenting a URL into words of the vocabulary', () => {
   assert.equal(segments.join(''), url);
   assert.ok(p > 0);
   assert.ok(segments.every((w) => P.count(w) > 0));
-  assert.deepEqual(segments, ['the', 'square', 'and', 'the', 'circle', 'in', 'space']);
+  assert.deepEqual(segments, ['the', 'square', 'and', 'the', 'circle', 'in', 'space']);  // as in the community answer, with the five novels and essays of EN-text
+  const all = new UnigramWordModel(['flatland', 'pride', 'sense', 'federalist', 'zola'].flatMap((name) => words(openData(`EN-text/${name}.txt`))));
+  const expected = {
+    thelongestlistofthelongeststuffatthelongestdomainnameatlonglast: 'the longest list of the longest stuff at the longest domain name at long last',
+    itisatruthuniversallyacknowledged: 'it is a truth universally acknowledged',
+    wheninthecourseofhumanevents: 'when in the course of human events',
+    choosespain: 'choose spain',
+  };
+  for (const [text, segmented] of Object.entries(expected)) assert.equal(viterbiSegment(text, all)[0].join(' '), segmented);
 });
 
 // 22-Natural-Language-Processing/ex_3

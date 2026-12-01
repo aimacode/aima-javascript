@@ -57,6 +57,13 @@ test('ch02_ex2: the reflex vacuum agent scores the best possible', () => {
     }
     assert.equal(run(ReflexVacuumAgent(), config, T).agents[0].performance, best, String(config));
   }
+  // over 1000 steps, starting in A, as in the community answer
+  for (const [a, b, expected] of [['Clean', 'Clean', 2000], ['Dirty', 'Clean', 2000], ['Clean', 'Dirty', 1999], ['Dirty', 'Dirty', 1998]]) {
+    assert.equal(run(ReflexVacuumAgent(), [locA, a, b], 1000).agents[0].performance, expected);
+  }
+  // going to B first when both are dirty scores 1996, as in the community answer
+  const plan = ['Right', 'Suck', 'Left', 'Suck'];
+  assert.equal(run(new Agent(() => plan.shift() ?? 'NoOp'), [locA, 'Dirty', 'Dirty'], 1000).agents[0].performance, 1996);
 });
 
 // 2-Intelligent-Agent/ex_11
@@ -71,6 +78,9 @@ test('ch02_ex11: the score is the sum of clean squares over the recorded history
       assert.equal(simulate(config, env.history.map((h) => h.action)), recomputed);
     }
   }
+  // the reflex agent averages 1999.25 over the 8 configurations, as in the community answer
+  const scores = configurations.map((config) => run(ReflexVacuumAgent(), config, 1000).agents[0].performance);
+  assert.equal(scores.reduce((a, b) => a + b) / 8, 1999.25);
 });
 
 // 2-Intelligent-Agent/ex_12
@@ -86,6 +96,12 @@ test('ch02_ex12: the reflex agent over the 8 initial configurations', () => {
   // one point lost per step with dirt: 0 + 1 + 0 + 2 on each side, so the mean is 2T - 6/8
   assert.equal(scores.reduce((a, b) => a + b) / scores.length, 2 * T - 0.75);
   assert.equal(scores.filter((s) => s === 2 * T).length, 4);
+  // over 1000 steps, configurations ordered by status of A, status of B, location; as in the community answer
+  const ordered = [];
+  for (const a of ['Clean', 'Dirty']) for (const b of ['Clean', 'Dirty']) for (const at of [locA, locB]) ordered.push([at, a, b]);
+  const long = ordered.map((config) => run(ReflexVacuumAgent(), config, 1000).agents[0].performance);
+  assert.deepEqual(long, [2000, 2000, 1999, 2000, 2000, 1999, 1998, 1998]);
+  assert.equal(long.reduce((a, b) => a + b) / 8, 1999.25);
 });
 
 // 2-Intelligent-Agent/ex_13
@@ -146,6 +162,48 @@ test('ch02_ex14: a randomized reflex agent cleans unknown rooms, a deterministic
   }
 });
 
+/** A reflex agent with state that uses only the dirt and bump percepts: it keeps its position
+ * relative to the start by dead reckoning and explores depth first, backtracking along its path. */
+function bumpOnlyExplorer() {
+  const moves = { [Direction.R]: [1, 0], [Direction.L]: [-1, 0], [Direction.U]: [0, -1], [Direction.D]: [0, 1] };
+  const order = [Direction.U, Direction.R, Direction.D, Direction.L];
+  const st = { pos: [0, 0], heading: Direction.R, visited: new Set(['0,0']), blocked: new Set(), path: [], pending: null, plan: [] };
+  const go = (direction, backtracking) => {
+    const k = (order.indexOf(direction) - order.indexOf(st.heading) + 4) % 4;
+    st.plan = [...(k === 3 ? ['TurnLeft'] : Array(k).fill('TurnRight')), 'Forward'];
+    st.pending = [direction, backtracking];
+  };
+  const program = ([status, bump]) => {
+    if (status === 'Dirty') return 'Suck';
+    if (st.plan.length) {
+      const action = st.plan.shift();
+      if (action !== 'Forward') st.heading = new Direction(st.heading).add(action === 'TurnRight' ? Direction.R : Direction.L).direction;
+      return action;
+    }
+    if (st.pending) {
+      const [direction, backtracking] = st.pending, [dx, dy] = moves[direction];
+      const target = [st.pos[0] + dx, st.pos[1] + dy];
+      st.pending = null;
+      if (bump === 'Bump') st.blocked.add(String(target));
+      else {
+        if (!backtracking) st.path.push(st.pos);
+        st.pos = target;
+        st.visited.add(String(target));
+      }
+    }
+    const [x, y] = st.pos;
+    for (const [direction, [dx, dy]] of Object.entries(moves)) {
+      const n = String([x + dx, y + dy]);
+      if (!st.visited.has(n) && !st.blocked.has(n)) { go(direction, false); return program([status, bump]); }
+    }
+    if (!st.path.length) return 'NoOp';
+    const [px, py] = st.path.pop();
+    go(Object.keys(moves).find((d) => moves[d][0] === px - x && moves[d][1] === py - y), true);
+    return program([status, bump]);
+  };
+  return program;
+}
+
 // 2-Intelligent-Agent/ex_15
 test('ch02_ex15: a bump-only agent visits every reachable square', () => {
   const size = 7, obstacles = [[3, 2], [3, 3], [2, 4]];
@@ -161,4 +219,40 @@ test('ch02_ex15: a bump-only agent visits every reachable square', () => {
   const visited = new Set([String(agent.location)]);
   for (let t = 0; t < 3000 && visited.size < reachable.size; t++) { env.step(); visited.add(String(agent.location)); }
   assert.deepEqual([...visited].sort(), [...reachable].sort());
+});
+
+test('ch02_ex15: dead reckoning on the bump percept explores and cleans three rooms', () => {
+  // [width, height, inner walls, dirt] of rooms walled on their border
+  const layouts = [[6, 6, [], [[2, 2], [3, 3], [1, 4]]],
+    [7, 5, [[3, 1], [3, 2]], [[4, 1], [2, 3], [5, 3]]],
+    [8, 6, [[2, 2], [3, 2], [5, 3], [5, 4]], [[4, 3], [6, 1], [1, 4]]]];
+  const finished = [];
+  for (const [width, height, walls, dirt] of layouts) {
+    const env = new VacuumEnvironment(width, height);
+    for (const w of walls) env.addThing(new Wall(), w);
+    for (const d of dirt) env.addThing(new Dirt(), d);
+    const agent = new Agent(bumpOnlyExplorer());
+    agent.direction = new Direction(Direction.R);
+    env.addThing(agent, [1, 1]);
+    const cells = new Set(), queue = [[1, 1]];
+    cells.add('1,1');
+    for (let h = 0; h < queue.length; h++) {
+      const [x, y] = queue[h];
+      for (const c of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+        if (!env.someThingsAt(c, Wall) && !cells.has(String(c))) { cells.add(String(c)); queue.push(c); }
+      }
+    }
+    const visited = new Set(['1,1']), dirty = () => dirt.some((d) => env.someThingsAt(d, Dirt));
+    let done = null;
+    for (let t = 1; t <= 16 * cells.size; t++) {
+      env.step();
+      visited.add(String(agent.location));
+      if (done === null && visited.size === cells.size && !dirty()) done = t;
+    }
+    assert.deepEqual([...visited].sort(), [...cells].sort());
+    assert.ok(!dirty());
+    finished.push([cells.size, done]);
+  }
+  // as in the community answer
+  assert.deepEqual(finished, [[16, 36], [13, 35], [20, 79]]);
 });
