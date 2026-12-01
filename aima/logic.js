@@ -1279,6 +1279,201 @@ export class WumpusEnvironment {
 }
 
 // ______________________________________________________________________________
+// A hybrid agent with a 1-CNF belief state [Exercise 7.35]
+
+/** The squares next to square in a dimrow x dimrow cave. */
+export function wumpusNeighbours([x, y], dimrow) {
+  return [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]].filter(([a, b]) => a >= 1 && a <= dimrow && b >= 1 && b <= dimrow);
+}
+
+const sameSquare = (a, b) => a[0] === b[0] && a[1] === b[1];
+
+/**
+ * The models of a conjunction of literals over P(x, y), W(x, y), B(x, y) and S(x, y) together
+ * with the atemporal wumpus physics (B(x, y) iff a pit is next to [x, y], S(x, y) iff the wumpus
+ * is next to it, exactly one wumpus), by model checking on the symbols the literals constrain.
+ * literals maps each symbol (as the string of its Expr, e.g. 'P(1, 2)') to its value. Returns
+ * [pits, pitModels, wumpusSquares]: pitModels lists the consistent truth values of the pits in
+ * the squares of pits (the unknown pits next to a breeze), every other pit being false if a
+ * literal says so and unconstrained otherwise; wumpusSquares are the squares where the wumpus
+ * can be. Throws if the literals are inconsistent.
+ */
+export function wumpusModels(dimrow, literals) {
+  const squares = [];
+  for (let x = 1; x <= dimrow; x++) for (let y = 1; y <= dimrow; y++) squares.push([x, y]);
+  const get = (e) => literals[String(e)];
+  const known = new Map();
+  for (const s of squares) if (get(pit(...s)) !== undefined) known.set(`${s}`, get(pit(...s)));
+  const constraints = [];
+  for (const s of squares) {
+    const b = get(breeze(...s));
+    if (b === false) {
+      for (const n of wumpusNeighbours(s, dimrow)) {
+        if (known.get(`${n}`) === true) throw new Error('inconsistent literals');
+        known.set(`${n}`, false);
+      }
+    } else if (b === true) constraints.push(wumpusNeighbours(s, dimrow));
+  }
+  const pits = [...new Map(constraints.flat().filter((n) => !known.has(`${n}`)).map((n) => [`${n}`, n])).values()]
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const pitModels = [];
+  for (let m = 0; m < 2 ** pits.length; m++) {
+    const values = pits.map((_, i) => Boolean((m >> (pits.length - 1 - i)) & 1)).map((v) => !v);
+    const model = new Map(known);
+    pits.forEach((p, i) => model.set(`${p}`, values[i]));
+    if (constraints.every((c) => c.some((n) => model.get(`${n}`) === true))) pitModels.push(values);
+  }
+  let wumpusSquares = squares.filter((s) => get(wumpus(...s)) !== false &&
+    squares.every((t) => sameSquare(t, s) || get(wumpus(...t)) !== true));
+  for (const s of squares) {
+    const st = get(stench(...s));
+    if (st !== undefined) wumpusSquares = wumpusSquares.filter((w) => wumpusNeighbours(s, dimrow).some((n) => sameSquare(n, w)) === st);
+  }
+  if (!pitModels.length || !wumpusSquares.length) throw new Error('inconsistent literals');
+  return [pits, pitModels, wumpusSquares];
+}
+
+/**
+ * [Section 7.7.3] The literals over P(x, y) and W(x, y) that a conjunction of literals over P,
+ * W, B and S entails together with the wumpus physics: the 1-CNF belief state that follows.
+ */
+export function wumpusEntailedLiterals(dimrow, literals) {
+  const [pits, pitModels, wumpusSquares] = wumpusModels(dimrow, literals);
+  const result = {};
+  for (const [k, v] of Object.entries(literals)) if (k.startsWith('P(')) result[k] = v;
+  for (let x = 1; x <= dimrow; x++) {
+    for (let y = 1; y <= dimrow; y++) {
+      if (literals[String(breeze(x, y))] === false) for (const n of wumpusNeighbours([x, y], dimrow)) result[String(pit(...n))] = false;
+    }
+  }
+  pits.forEach((s, i) => {
+    const values = new Set(pitModels.map((m) => m[i]));
+    if (values.size === 1) result[String(pit(...s))] = [...values][0];
+  });
+  for (let x = 1; x <= dimrow; x++) {
+    for (let y = 1; y <= dimrow; y++) {
+      if (!wumpusSquares.some((w) => sameSquare(w, [x, y]))) result[String(wumpus(x, y))] = false;
+      else if (wumpusSquares.length === 1) result[String(wumpus(x, y))] = true;
+    }
+  }
+  return result;
+}
+
+/**
+ * [Exercise 7.35] A hybrid wumpus agent (Figure 7.20) for the WumpusEnvironment whose belief
+ * state is in 1-CNF, a conjunction of literals over the pits P(x, y) and the wumpus W(x, y):
+ * after each percept it keeps exactly the literals that the old belief state, the percept and
+ * the wumpus physics entail (wumpusEntailedLiterals). Such a belief state cannot hold a
+ * disjunction like P(3, 1) | P(2, 2); with extraSymbols the agent also keeps the literals
+ * B(x, y) and S(x, y) of what it perceived, which stand for the disjunctions of the physics, and
+ * then knows everything the full knowledge base entails. It knows where it is by dead reckoning,
+ * grabs the gold when it sees it, explores the unvisited squares it proves safe, otherwise risks
+ * an unvisited square next to a visited one that it cannot prove unsafe (chosen by chooseRisk),
+ * and otherwise climbs out; it never shoots. It records what it perceived in each square in
+ * observations, and the squares it took risks on in risks.
+ */
+export class OneCNFWumpusAgent {
+  constructor(dimrow = 4, extraSymbols = false) {
+    this.dimrow = dimrow;
+    this.extraSymbols = extraSymbols;
+    this.belief = {};
+    this.location = [1, 1];
+    this.heading = 0; // index in headings: right, up, left, down (the orientations of WumpusEnvironment)
+    this.visited = new Set(['1,1']);
+    this.observations = new Map();
+    this.risks = [];
+    this.plan = [];
+    this.program = (percept) => this.execute(percept);
+  }
+
+  static headings = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+
+  squares() {
+    const out = [];
+    for (let x = 1; x <= this.dimrow; x++) for (let y = 1; y <= this.dimrow; y++) out.push([x, y]);
+    return out;
+  }
+
+  /** The belief state entails that the square has no pit and no wumpus. */
+  safe(s) { return this.belief[String(pit(...s))] === false && this.belief[String(wumpus(...s))] === false; }
+
+  /** The belief state entails a pit or the wumpus in the square. */
+  unsafe(s) { return this.belief[String(pit(...s))] === true || this.belief[String(wumpus(...s))] === true; }
+
+  /** Update the belief state with the percept (a list of strings) of the current square; true on a glitter. */
+  tell(percept) {
+    const b = percept.includes('Breeze'), s = percept.includes('Stench'), loc = this.location;
+    const literals = { ...this.belief, [String(breeze(...loc))]: b, [String(stench(...loc))]: s,
+      [String(pit(...loc))]: false, [String(wumpus(...loc))]: false };
+    try {
+      this.belief = wumpusEntailedLiterals(this.dimrow, literals);
+    } catch {
+      // alive here, the agent assumed no pit and no wumpus here; it may be wrong
+      return false;
+    }
+    this.observations.set(`${loc}`, [b, s]);
+    if (this.extraSymbols) for (const [k, v] of Object.entries(literals)) if (k.startsWith('B(') || k.startsWith('S(')) this.belief[k] = v;
+    return percept.includes('Glitter');
+  }
+
+  /** Turn and Forward actions along a shortest path to one of goals (a set of 'x,y') through allowed. */
+  route(goals, allowed) {
+    const start = `${this.location}`, parents = new Map([[start, null]]), frontier = [this.location];
+    while (frontier.length) {
+      const square = frontier.shift();
+      if (goals.has(`${square}`)) {
+        const path = [];
+        for (let s = square; `${s}` !== start; s = parents.get(`${s}`)) path.unshift(s);
+        return this.actionsAlong(path);
+      }
+      for (const n of wumpusNeighbours(square, this.dimrow)) {
+        if (!parents.has(`${n}`) && (allowed.has(`${n}`) || goals.has(`${n}`))) { parents.set(`${n}`, square); frontier.push(n); }
+      }
+    }
+    return [];
+  }
+
+  actionsAlong(path) {
+    const actions = [];
+    let square = this.location, heading = this.heading;
+    for (const next of path) {
+      const target = OneCNFWumpusAgent.headings.findIndex(([dx, dy]) => dx === next[0] - square[0] && dy === next[1] - square[1]);
+      const turns = (target - heading + 4) % 4;
+      actions.push(...(turns < 3 ? Array(turns).fill('TurnLeft') : ['TurnRight']), 'Forward');
+      square = next; heading = target;
+    }
+    return actions;
+  }
+
+  /** The square to risk among the candidates (the first one, by default). */
+  chooseRisk(candidates) { return candidates[0]; }
+
+  execute(percept) {
+    const glitter = this.tell(percept);
+    const safe = new Set([...this.squares().filter((s) => this.safe(s)).map(String), ...this.visited]);
+    if (glitter) this.plan = ['Grab', ...this.route(new Set(['1,1']), safe), 'Climb'];
+    if (!this.plan.length) this.plan = this.route(new Set([...safe].filter((s) => !this.visited.has(s))), safe);
+    if (!this.plan.length) {
+      const candidates = this.squares().filter((s) => !this.visited.has(`${s}`) && !this.unsafe(s) &&
+        wumpusNeighbours(s, this.dimrow).some((n) => this.visited.has(`${n}`)));
+      if (candidates.length) {
+        const target = this.chooseRisk(candidates);
+        this.risks.push([target, candidates]);
+        this.plan = this.route(new Set([`${target}`]), safe);
+      }
+    }
+    if (!this.plan.length) this.plan = [...this.route(new Set(['1,1']), safe), 'Climb'];
+    const action = this.plan.shift();
+    if (action === 'Forward') {
+      const [dx, dy] = OneCNFWumpusAgent.headings[this.heading], x = this.location[0] + dx, y = this.location[1] + dy;
+      if (x >= 1 && x <= this.dimrow && y >= 1 && y <= this.dimrow) { this.location = [x, y]; this.visited.add(`${x},${y}`); }
+    } else if (action === 'TurnLeft') this.heading = (this.heading + 1) % 4;
+    else if (action === 'TurnRight') this.heading = (this.heading + 3) % 4;
+    return action;
+  }
+}
+
+// ______________________________________________________________________________
 // SATPlan
 
 /** [Figure 7.22] Plan by satisfiability: for t = 0 .. tMax, translate "init, transition and the

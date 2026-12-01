@@ -436,6 +436,31 @@ export const E_ = new Grammar('E_',
   Rules({ S: 'NP VP', NP: 'Art N | Pronoun', VP: 'V NP' }),
   Lexicon({ Art: 'the | a', N: 'man | woman | table | shoelace | saw', Pronoun: 'I | you | it', V: 'saw | liked | feel' }));
 
+/** The probabilistic version of E0 (not in Chomsky normal form). */
+export const E_Prob = new ProbGrammar('E_Prob',
+  ProbRules({
+    S: 'NP VP [0.6] | S Conjunction S [0.4]',
+    NP: 'Pronoun [0.2] | Name [0.05] | Noun [0.2] | Article Noun [0.15] | Article Adjs Noun [0.1] | Digit [0.05] '
+      + '| NP PP [0.15] | NP RelClause [0.1]',
+    VP: 'Verb [0.3] | VP NP [0.2] | VP Adjective [0.25] | VP PP [0.15] | VP Adverb [0.1]',
+    Adjs: 'Adjective [0.5] | Adjective Adjs [0.5]',
+    PP: 'Preposition NP [1]',
+    RelClause: 'RelPro VP [1]',
+  }),
+  ProbLexicon({
+    Verb: 'is [0.5] | say [0.3] | are [0.2]',
+    Noun: 'robot [0.4] | sheep [0.4] | fence [0.2]',
+    Adjective: 'good [0.5] | new [0.2] | sad [0.3]',
+    Adverb: 'here [0.6] | lightly [0.1] | now [0.3]',
+    Pronoun: 'me [0.3] | you [0.4] | he [0.3]',
+    RelPro: 'that [0.5] | who [0.3] | which [0.2]',
+    Name: 'john [0.4] | mary [0.4] | peter [0.2]',
+    Article: 'the [0.5] | a [0.25] | an [0.25]',
+    Preposition: 'to [0.4] | in [0.3] | at [0.3]',
+    Conjunction: 'and [0.5] | or [0.2] | but [0.3]',
+    Digit: '0 [0.35] | 1 [0.35] | 2 [0.3]',
+  }));
+
 /** A probabilistic grammar in Chomsky normal form. */
 export const E_Prob_Chomsky = new ProbGrammar('E_Prob_Chomsky',
   ProbRules({ S: 'NP VP [1]', NP: 'Article Noun [0.6] | Adjective Noun [0.4]', VP: 'Verb NP [0.5] | Verb Adjective [0.5]' }),
@@ -450,6 +475,89 @@ export const E_Prob_Chomsky = new ProbGrammar('E_Prob_Chomsky',
 export const E_Prob_Chomsky_ = new ProbGrammar('E_Prob_Chomsky_',
   ProbRules({ S: 'NP VP [1]', NP: 'NP PP [0.4] | Noun Verb [0.6]', PP: 'Preposition NP [1]', VP: 'Verb NP [0.7] | VP PP [0.3]' }),
   ProbLexicon({ Noun: 'astronomers [0.18] | eyes [0.32] | stars [0.32] | telescopes [0.18]', Verb: "saw [0.5] | '' [0.5]", Preposition: 'with [1]' }));
+
+/**
+ * [Exercise 23.10] A Grammar or a ProbGrammar in Chomsky normal form, where every rule is
+ * X -> Y Z or X -> word and the start symbol never occurs on a right-hand side, in the five
+ * steps of the exercise: (a) a new start symbol S' takes the place of S and S -> S' is added;
+ * (b) empty right-hand sides are not supported; (c) a word inside a longer right-hand side
+ * becomes a symbol W_word -> word; (d) each unit rule X -> Y is replaced by X -> rhs for every
+ * Y -> rhs, multiplying the probabilities (a cycle of unit rules is skipped in a Grammar and
+ * rejected in a ProbGrammar); (e) X -> Y Z ... is split into X -> Y Z' and Z' -> Z ..., the new
+ * symbol named after the symbols it stands for. Symbols the start no longer reaches are dropped.
+ */
+export function toCnfGrammar(grammar, start = 'S') {
+  const probabilistic = grammar instanceof ProbGrammar;
+  let rules = Object.entries(grammar.rules).flatMap(([lhs, alts]) => alts.map((alt) => (probabilistic ? [lhs, alt[0], alt[1]] : [lhs, alt, 1])));
+  const lexicon = Object.entries(grammar.lexicon).flatMap(([cat, ws]) => ws.map((w) => (probabilistic ? [cat, w[0], w[1]] : [cat, w, 1])));
+  const names = new Set([...Object.keys(grammar.rules), ...Object.keys(grammar.lexicon)]);
+  const fresh = (name) => { while (names.has(name)) name += "'"; names.add(name); return name; };
+  // (a) a new start symbol, which then occurs only on the left-hand side of S -> S'
+  const newStart = fresh(`${start}'`), rename = (x) => (x === start ? newStart : x);
+  rules = rules.map(([lhs, rhs, p]) => [rename(lhs), rhs.map(rename), p]);
+  lexicon.forEach((entry) => { entry[0] = rename(entry[0]); });
+  rules.push([start, [newStart], 1]);
+  // (b) no empty right-hand sides
+  if (rules.some(([, rhs]) => !rhs.length)) throw new Error('rules with an empty right-hand side are not supported');
+  // (c) words only in rules of the form X -> word
+  const categories = new Set([...rules.map(([lhs]) => lhs), ...lexicon.map(([cat]) => cat)]), wordSymbols = new Map();
+  rules = rules.flatMap(([lhs, rhs, p]) => {
+    if (rhs.length === 1 && !categories.has(rhs[0])) { lexicon.push([lhs, rhs[0], p]); return []; }
+    for (const x of rhs) {
+      if (!categories.has(x) && !wordSymbols.has(x)) { wordSymbols.set(x, fresh(`W_${x}`)); lexicon.push([wordSymbols.get(x), x, 1]); }
+    }
+    return [[lhs, rhs.map((x) => wordSymbols.get(x) ?? x), p]];
+  });
+  // (d) no unit rules X -> Y: X takes the rules and the words of every Y it reaches
+  const units = new Map();
+  for (const [lhs, rhs, p] of rules) if (rhs.length === 1) units.set(lhs, [...(units.get(lhs) ?? []), [rhs[0], p]]);
+  const reach = (X, p, chain, out) => {
+    for (const [Y, q] of units.get(X) ?? []) {
+      if (chain.has(Y)) {
+        if (probabilistic) throw new Error(`a cycle of unit rules through ${Y}`);
+        continue;
+      }
+      out.push([Y, p * q]);
+      reach(Y, p * q, new Set([...chain, Y]), out);
+    }
+    return out;
+  };
+  const add = (m, k, v) => m.set(k, (m.get(k) ?? 0) + v);
+  const merged = new Map(), words = new Map();
+  for (const X of new Set([...rules.map(([lhs]) => lhs), ...lexicon.map(([cat]) => cat)])) {
+    for (const [Y, q] of [[X, 1], ...reach(X, 1, new Set([X]), [])]) {
+      for (const [lhs, rhs, p] of rules) if (lhs === Y && rhs.length > 1) add(merged, JSON.stringify([X, rhs]), q * p);
+      for (const [cat, word, p] of lexicon) if (cat === Y) add(words, JSON.stringify([X, word]), q * p);
+    }
+  }
+  // (e) binary right-hand sides, sharing the new symbol of a common tail
+  const tails = new Map(), binary = new Map();
+  const tailSymbol = (tail) => {
+    const k = JSON.stringify(tail);
+    if (!tails.has(k)) {
+      tails.set(k, fresh(tail.join('_')));
+      add(binary, JSON.stringify([tails.get(k), [tail[0], tail.length === 2 ? tail[1] : tailSymbol(tail.slice(1))]]), 1);
+    }
+    return tails.get(k);
+  };
+  for (const [k, p] of merged) {
+    const [lhs, rhs] = JSON.parse(k);
+    add(binary, JSON.stringify([lhs, rhs.length === 2 ? rhs : [rhs[0], tailSymbol(rhs.slice(1))]]), p);
+  }
+  // keep only what the start symbol reaches
+  const entries = [...binary].map(([k, p]) => [...JSON.parse(k), p]), reachable = new Set([start]), frontier = [start];
+  while (frontier.length) {
+    const X = frontier.pop();
+    for (const [lhs, rhs] of entries) if (lhs === X) for (const x of rhs) if (!reachable.has(x)) { reachable.add(x); frontier.push(x); }
+  }
+  const newRules = {}, newLexicon = {};
+  for (const [lhs, rhs, p] of entries) if (reachable.has(lhs)) (newRules[lhs] ??= []).push(probabilistic ? [rhs, p] : rhs);
+  for (const [k, p] of words) {
+    const [cat, word] = JSON.parse(k);
+    if (reachable.has(cat)) (newLexicon[cat] ??= []).push(probabilistic ? [word, p] : word);
+  }
+  return probabilistic ? new ProbGrammar(`${grammar.name} (CNF)`, newRules, newLexicon) : new Grammar(`${grammar.name} (CNF)`, newRules, newLexicon);
+}
 
 // ______________________________________________________________________________
 // Parsing (section 23.3)

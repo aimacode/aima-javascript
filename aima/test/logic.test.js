@@ -13,6 +13,10 @@ import {
   FolKB, folFcAsk, folBcAsk, testKb, crimeKb, LogicVariable, TRAIL, appendSolutions, append, demodulate,
   paramodulate, folToCnf, canonicalClause, subsumes, folResolution,
 } from '../logic.js';
+import {
+  wumpusNeighbours, wumpusEntailedLiterals, OneCNFWumpusAgent, pit as pitAt, wumpus as wumpusAt, breeze as breezeAt,
+  stench as stenchAt, equiv, newDisjunction,
+} from '../logic.js';
 
 const [A, B, C, D, E, F, P, Q, x, y, z, u] = symbols('A B C D E F P Q x y z u');
 const show = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)]));
@@ -423,4 +427,56 @@ test('edge cases: truth constants, empty KBs, single symbols and unsatisfiable s
   assert.equal(unify(expr('P(x)'), expr('Q(x)'), {}), null);
   // factoring of the input clauses: the barber clauses are refuted
   assert.ok(folResolution([expr('S(Sk, v) | S(v, v)')], expr('S(w, w) & S(Sk, w)')));
+});
+
+test('CDCL with symbols that have arguments', () => {
+  // a unit clause P(1, 1) has two arguments but one literal
+  assert.deepEqual(show(cdclSatisfiable(expr('P(1, 1) & ~Q(1, 2) & (P(1, 1) ==> R(2, 3))'))),
+    { 'P(1, 1)': 'true', 'Q(1, 2)': 'false', 'R(2, 3)': 'true' });
+  assert.equal(cdclSatisfiable(expr('P(1, 1) & ~P(1, 1)')), false);
+});
+
+test('wumpusEntailedLiterals agrees with a SAT solver (Section 7.7.3)', () => {
+  // the atemporal physics of a 3 x 3 cave
+  const n = 3, squares = [];
+  for (let x = 1; x <= n; x++) for (let y = 1; y <= n; y++) squares.push([x, y]);
+  const axioms = [newDisjunction(squares.map((s) => wumpusAt(...s)))];
+  squares.forEach((a, i) => squares.slice(i + 1).forEach((b) => axioms.push(expr(`~${wumpusAt(...a)} | ~${wumpusAt(...b)}`))));
+  for (const s of squares) {
+    axioms.push(equiv(breezeAt(...s), newDisjunction(wumpusNeighbours(s, n).map((m) => pitAt(...m)))));
+    axioms.push(equiv(stenchAt(...s), newDisjunction(wumpusNeighbours(s, n).map((m) => wumpusAt(...m)))));
+  }
+  const rng = mulberry32(7);
+  for (let trial = 0; trial < 3; trial++) {
+    const pits = squares.slice(1).filter(() => rng() < 0.3), w = squares[1 + Math.floor(rng() * (squares.length - 1))];
+    const near = (s, t) => wumpusNeighbours(s, n).some((m) => m[0] === t[0] && m[1] === t[1]);
+    const literals = { [String(pitAt(1, 1))]: false, [String(wumpusAt(1, 1))]: false };
+    for (const s of [...squares].sort(() => rng() - 0.5).slice(0, 3)) {
+      literals[String(breezeAt(...s))] = pits.some((p) => near(s, p));
+      literals[String(stenchAt(...s))] = near(s, w);
+    }
+    const kb = [...axioms, ...Object.entries(literals).map(([k, v]) => expr(v ? k : `~${k}`))];
+    const entailed = wumpusEntailedLiterals(n, literals);
+    for (const s of squares) {
+      for (const q of [pitAt(...s), wumpusAt(...s)]) {
+        const k = String(q);
+        if (!cdclSatisfiable(new Expr('&', ...kb, expr(`~${k}`)))) assert.equal(entailed[k], true, k);
+        else if (!cdclSatisfiable(new Expr('&', ...kb, q))) assert.equal(entailed[k], false, k);
+        else assert.ok(!(k in entailed), k);
+      }
+    }
+  }
+});
+
+test('OneCNFWumpusAgent: the first moves and what 1-CNF loses (Exercise 7.35)', () => {
+  let agent = new OneCNFWumpusAgent(4);
+  assert.equal(agent.program([]), 'Forward'); // nothing here: [2,1] is safe
+  assert.deepEqual(agent.location, [2, 1]);
+  assert.ok(agent.safe([1, 2]));
+  agent.program(['Breeze']); // breeze in [2,1]: P(3,1) | P(2,2), lost in 1-CNF
+  assert.ok(!(String(pitAt(3, 1)) in agent.belief) && !(String(pitAt(2, 2)) in agent.belief));
+  agent = new OneCNFWumpusAgent(4, true);
+  agent.program([]);
+  agent.program(['Breeze']);
+  assert.equal(agent.belief[String(breezeAt(2, 1))], true);
 });

@@ -9,6 +9,9 @@ import {
   generateRadarWorld, FONT, render, generateImage, letterBigramModel, generateMarkovLetters, DecisionNetwork,
   InformationGatheringAgent,
 } from '../probability.js';
+import { hmmSample, hmmMixture, mazeHmm } from '../probability.js';
+import { ProbabilisticWumpusAgent } from '../probability.js';
+import { pit as pitAt, wumpus as wumpusAt, breeze as breezeAt, stench as stenchAt } from '../logic.js';
 
 const close = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} != ${b}`);
 const closeAll = (xs, ys, tol = 1e-4) => { assert.equal(xs.length, ys.length); xs.forEach((x, i) => close(x, ys[i], tol)); };
@@ -341,4 +344,46 @@ test('edge cases: empty evidence, one step, lag 0 and asymmetric transitions in 
   const three = new HiddenMarkovModel([[1, 0, 0], [0, 1, 0], [0, 0, 1]], { a: [1, 0.5, 0] });
   assert.deepEqual(three.prior, [1 / 3, 1 / 3, 1 / 3]);
   assert.deepEqual(viterbi(three, ['a', 'a'])[0], [0, 0]);
+});
+
+test('hmmSample and hmmMixture (Exercise 15.9)', () => {
+  const hmm = new HiddenMarkovModel([[0, 1], [1, 0]], { x: [1, 0], y: [0, 1] }, [1, 0], ['A', 'B']);
+  assert.deepEqual(hmmSample(hmm, 4, new RNG(0)), [['B', 'A', 'B', 'A'], ['y', 'x', 'y', 'x']]);
+  const other = new HiddenMarkovModel([[1]], { z: [1] }, null, ['C']);
+  const mix = hmmMixture([hmm, other], [0.25, 0.75]);
+  assert.deepEqual(mix.states, [[0, 'A'], [0, 'B'], [1, 'C']]);
+  assert.deepEqual(mix.prior, [0.25, 0, 0.75]);
+  assert.deepEqual(mix.transitionModel, [[0, 1, 0], [1, 0, 0], [0, 0, 1]]);
+  assert.deepEqual(mix.sensorDist('z'), [0, 0, 1]);
+  // the filtered mass of each block is the posterior of its model
+  close(forward(mix, mix.prior, 'y')[1], 1);
+});
+
+test('mazeHmm: random walk, southeast bias and bump-and-turn (Section 14.3.2)', () => {
+  const maze = ['#####', '#...#', '#.#.#', '#####'];
+  const walk = mazeHmm(maze, 0.1);
+  assert.deepEqual(walk.states, [[1, 1], [1, 2], [1, 3], [2, 1], [2, 3]]);
+  walk.transitionModel.forEach((row) => close(row.reduce((a, b) => a + b, 0), 1));
+  close(walk.transitionModel[1][0], 0.5);
+  // (2, 1) has walls south, west and east (headings N, S, W, E)
+  close(walk.sensorDist('FTTT')[3], 0.9 ** 4);
+  walk.states.forEach((_, i) => close(Object.values(walk.sensorModel).reduce((a, row) => a + row[i], 0), 1));
+  const southeast = mazeHmm(maze, 0.1, 'southeast', 1);
+  close(southeast.transitionModel[0][1] + southeast.transitionModel[0][3], 1);
+  close(southeast.transitionModel[1][2], 1);
+  const bump = mazeHmm(maze, 0.1, 'bump'), at = (cell, h) => bump.states.findIndex(([c, d]) => c[0] === cell[0] && c[1] === cell[1] && d === h);
+  assert.equal(bump.transitionModel[at([1, 2], 'E')][at([1, 3], 'E')], 1);
+  close(bump.transitionModel[at([1, 3], 'E')][at([2, 3], 'S')], 0.5);
+});
+
+test('ProbabilisticWumpusAgent: the danger of the squares (Section 13.6, Exercise 13.31)', () => {
+  // breezes in [1,2] and [2,1]: the pit probabilities of Section 13.6, 0.31 and 0.86
+  const agent = new ProbabilisticWumpusAgent(4);
+  const set = ([x, y], b) => Object.assign(agent.belief, { [String(pitAt(x, y))]: false, [String(wumpusAt(x, y))]: false,
+    [String(breezeAt(x, y))]: b, [String(stenchAt(x, y))]: false });
+  set([1, 1], false); set([1, 2], true); set([2, 1], true);
+  const danger = agent.danger();
+  close(danger.get('1,3'), 0.31, 0.005);
+  close(danger.get('2,2'), 0.86, 0.005);
+  assert.deepEqual(agent.chooseRisk([[2, 2], [3, 1]]), [3, 1]);
 });

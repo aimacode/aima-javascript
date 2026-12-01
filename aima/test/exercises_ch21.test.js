@@ -5,6 +5,8 @@ import {
   PassiveTDAgent, QLearningAgent, runSingleTrial, NORTH, SOUTH, EAST, WEST,
 } from '../reinforcement_learning.js';
 import { mulberry32 } from '../mdp.js';
+import { ticTacToeFeatures, linearEvaluationPlayer, tdSelfPlay } from '../reinforcement_learning.js';
+import { TicTacToe } from '../games.js';
 
 const key = String;
 const mdp = sequentialDecisionEnvironment();
@@ -269,4 +271,32 @@ test('ch21_ex11: REINFORCE and PEGASUS improve on the uniform random policy of t
   }
   assert.ok(value(reinforce) > initial + 0.1, `${value(reinforce)} vs ${initial}`);
   assert.ok(best > initial + 0.1 && Math.abs(value(pegasus) - best) < 1e-12);
+});
+
+function playTicTacToe(game, x, o) {
+  let state = game.initial;
+  while (!game.terminalTest(state)) state = game.result(state, (state.toMove === 'X' ? x : o)(game, state));
+  return game.utility(state, 'X');
+}
+
+// 21-Reinforcement-Learning/ex_9
+test('ch21_ex9: TD self-play learns a tic-tac-toe evaluation that beats an untrained one against random play', () => {
+  const game = new TicTacToe(), rng = mulberry32(9);
+  const weights = tdSelfPlay(game, ticTacToeFeatures, { episodes: 1500, alpha: 0.02, rng });
+  assert.ok(weights[2] > 0 && weights[3] < 0); // the centre is worth having
+  assert.ok(weights[7] < 0 && weights[4] > 0); // a pair of the player to move wins
+  const learned = linearEvaluationPlayer(weights, ticTacToeFeatures, 2);
+  const untrained = linearEvaluationPlayer(weights.map(() => 0), ticTacToeFeatures, 2);
+  const random = (g, s) => { const moves = g.actions(s); return moves[Math.floor(rng() * moves.length)]; };
+  const losses = (player, games = 100) => {
+    let asX = 0, asO = 0;
+    for (let i = 0; i < games; i++) {
+      if (playTicTacToe(game, player, random) < 0) asX += 1;
+      if (playTicTacToe(game, random, player) > 0) asO += 1;
+    }
+    return [asX, asO];
+  };
+  const [learnedX, learnedO] = losses(learned), [untrainedX, untrainedO] = losses(untrained);
+  assert.equal(learnedX, 0);
+  assert.ok(learnedX + learnedO < untrainedX + untrainedO, `${learnedX + learnedO} ${untrainedX + untrainedO}`);
 });

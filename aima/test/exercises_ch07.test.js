@@ -5,6 +5,7 @@ import {
   moveNotInwards, conjuncts, disjuncts, associate, plResolution, plFcEntails, hornClausesKB, dpllSatisfiable,
 } from '../logic.js';
 import { CSP, backtrackingSearch } from '../csp.js';
+import { OneCNFWumpusAgent, WumpusEnvironment, wumpusEntailedLiterals, pit as pitAt, wumpus as wumpusAt, breeze as breezeAt, stench as stenchAt } from '../logic.js';
 
 const bools = (n) => Array.from({ length: 2 ** n }, (_, m) => Array.from({ length: n }, (_, k) => Boolean((m >> k) & 1)));
 const kbOf = (...sentences) => { const kb = new PropKB(); sentences.forEach((s) => kb.tell(expr(s))); return kb; };
@@ -420,4 +421,54 @@ test('ch07_ex33: the successor-state axiom proves that a keeps the agent in ~S',
   assert.equal(ttEntails(new Expr('&', ...kb.clauses), expr('~S1')), true);
   const flip = kbOf('S1 <=> ((S0 & A0) | (~S0 & B0))', '(A0 | B0) & ~(A0 & B0)', '~S0', 'B0');
   assert.equal(plResolution(flip, 'S1'), true);
+});
+
+// What the whole history of percepts of the agent entails: the literals of every perceived square
+function fullKb(agent) {
+  const literals = {};
+  for (const [square, [b, s]] of agent.observations) {
+    const sq = square.split(',').map(Number);
+    Object.assign(literals, { [String(breezeAt(...sq))]: b, [String(stenchAt(...sq))]: s, [String(pitAt(...sq))]: false,
+      [String(wumpusAt(...sq))]: false });
+  }
+  return wumpusEntailedLiterals(4, literals);
+}
+
+const pwOnly = (belief) => Object.fromEntries(Object.entries(belief).filter(([k]) => k.startsWith('P(') || k.startsWith('W(')));
+
+// 7-Logical-Agents/ex_35
+test('ch07_ex35: a 1-CNF belief state is sound, and complete with the B and S symbols', () => {
+  // the world of Figure 7.2: [2,1] is breezy, [1,2] is not, so only the full KB knows P(3,1)
+  const beliefs = {};
+  for (const extra of [false, true]) {
+    const agent = new OneCNFWumpusAgent(4, extra);
+    const env = new WumpusEnvironment({ size: 4, pits: [[3, 1], [3, 3], [4, 4]], wumpus: [1, 3], gold: [2, 3] });
+    while ([...agent.observations.keys()].sort().join(' ') !== '1,1 1,2 2,1') env.executeAction(agent.program(env.percept()));
+    beliefs[extra] = agent.belief;
+    assert.equal(fullKb(agent)[String(pitAt(3, 1))], true);
+    assert.equal(fullKb(agent)[String(wumpusAt(1, 3))], true);
+  }
+  assert.ok(!(String(pitAt(3, 1)) in beliefs[false]));
+  assert.equal(beliefs[false][String(wumpusAt(1, 3))], true);
+  assert.equal(beliefs[true][String(pitAt(3, 1))], true);
+  // on seeded worlds the 1-CNF belief state is sound, and with B and S it is complete
+  const unsafeEntries = { false: 0, true: 0 };
+  for (let seed = 0; seed < 40; seed++) {
+    for (const extra of [false, true]) {
+      const agent = new OneCNFWumpusAgent(4, extra), env = new WumpusEnvironment({ size: 4, rng: mulberry32(seed) });
+      for (let step = 0; step < 200 && !env.isDone(); step++) {
+        const known = fullKb(agent), before = `${env.agent.location}`;
+        env.executeAction(agent.program(env.percept()));
+        const square = env.agent.location;
+        if (`${square}` !== before && (known[String(pitAt(...square))] || known[String(wumpusAt(...square))])) unsafeEntries[extra] += 1;
+        if (env.isDone()) break;
+        const full = pwOnly(fullKb(agent)), belief = pwOnly(agent.belief);
+        for (const [k, v] of Object.entries(belief)) assert.equal(full[k], v, k);
+        if (extra) assert.deepEqual(belief, full);
+      }
+    }
+  }
+  // only the agent without the extra symbols walks into squares the full KB proves unsafe
+  assert.equal(unsafeEntries.true, 0);
+  assert.ok(unsafeEntries.false > 0);
 });

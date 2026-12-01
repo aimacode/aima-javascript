@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RNG, ProbDist, JointProbDist, enumerateJointAsk, enumerateJoint, BayesNet, enumerationAsk, enumerateAll } from '../probability.js';
 import { DataSet, NaiveBayesLearner } from '../learning.js';
+import { ProbabilisticWumpusAgent } from '../probability.js';
+import { WumpusEnvironment, mulberry32 } from '../logic.js';
 
 const close = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} != ${b}`);
 const T = true, F = false;
@@ -225,4 +227,53 @@ test('ch13_ex30: with pit prior 0.01, [2,2] almost surely has a pit and [1,3] al
   close(p13, countPits(front, w, 'P13'));
   close(p22, countPits(front, w, 'P22'));
   assert.ok(p22 > 0.98 && p13 < 0.02);
+});
+
+const neighbours = ([x, y]) => [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]].filter(([a, b]) => a >= 1 && a <= 4 && b >= 1 && b <= 4);
+
+// P(pit or wumpus) of each candidate square, from the full joint distribution of the pits of the
+// frontier (Section 13.6) and by counting the wumpus squares
+function dangerByEnumeration(observations, candidates) {
+  const seen = new Set(observations.keys());
+  const frontier = [...new Set([...seen].flatMap((s) => neighbours(s.split(',').map(Number)).map(String)))].filter((s) => !seen.has(s)).sort();
+  const names = frontier.map((s) => `P${s.replace(',', '')}`), P = new JointProbDist(names);
+  for (const pits of bools(frontier.length)) {
+    const holes = new Set(frontier.filter((_, i) => pits[i]));
+    const agrees = [...observations].every(([s, [b]]) => b === neighbours(s.split(',').map(Number)).some((n) => holes.has(`${n}`)));
+    P.set(pits, agrees ? pits.reduce((w, p) => w * (p ? 0.2 : 0.8), 1) : 0);
+  }
+  const wumpus = [];
+  for (let x = 1; x <= 4; x++) {
+    for (let y = 1; y <= 4; y++) {
+      const w = `${x},${y}`;
+      if (w !== '1,1' && !seen.has(w) && [...observations].every(([s, [, st]]) => st === neighbours(s.split(',').map(Number)).some((n) => `${n}` === w))) wumpus.push(w);
+    }
+  }
+  const result = new Map();
+  for (const square of candidates) {
+    const k = `${square}`, i = frontier.indexOf(k);
+    const pPit = i >= 0 ? enumerateJointAsk(names[i], {}, P).get(true) : 0.2;
+    result.set(k, 1 - (1 - pPit) * (1 - (wumpus.includes(k) ? 1 : 0) / wumpus.length));
+  }
+  return result;
+}
+
+// 13-Quantifying-Uncertainity/ex_31
+test('ch13_ex31: with no safe square left, the agent risks the square least likely to kill it', () => {
+  let risks = 0;
+  for (let seed = 0; seed < 30; seed++) {
+    const env = new WumpusEnvironment({ size: 4, rng: mulberry32(seed) }), agent = new ProbabilisticWumpusAgent(4);
+    for (let step = 0; step < 200 && !env.isDone(); step++) {
+      const taken = agent.risks.length;
+      env.executeAction(agent.program(env.percept()));
+      if (agent.risks.length > taken) { // no unvisited square was provably safe
+        risks += 1;
+        const [target, candidates] = agent.risks.at(-1);
+        assert.ok(!agent.squares().some((s) => !agent.visited.has(`${s}`) && agent.safe(s)));
+        const danger = dangerByEnumeration(agent.observations, candidates);
+        close(danger.get(`${target}`), Math.min(...danger.values()), 1e-9);
+      }
+    }
+  }
+  assert.ok(risks > 10, String(risks));
 });

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MCLmap, monteCarloLocalization } from '../robotics.js';
 import { mulberry32 } from '../learning.js';
-import { Problem, OnlineDFSAgent } from '../search.js';
+import { Problem, OnlineDFSAgent, SlidingManipulatorsProblem, hillClimbing, seed } from '../search.js';
 
 const close = (a, b, tol) => assert.ok(Math.abs(a - b) <= tol, `${a} != ${b}`);
 
@@ -163,5 +163,20 @@ test('ch25_ex10: an online depth-first agent explores unknown mazes to the goal'
       state = move(state, action);
     }
     assert.equal(state, '7,7');
+  }
+});
+
+// 25-Robotics/ex_4
+test('ch25_ex4: hill climbing on the potential stops with B above A; an extra term reaches the goal', () => {
+  const start = [-0.5, 7], goal = [-0.5, -7], plain = new SlidingManipulatorsProblem(start, goal);
+  // rewards A for leaving the path of B (|x| >= 2.5) while B has not gone past A
+  const outOfTheWay = ([x, y]) => plain.defaultPotential([x, y]) + (y > -2 ? 10 * Math.max(0, 2.5 - Math.abs(x)) : 0);
+  const helped = new SlidingManipulatorsProblem(start, goal, { potential: outOfTheWay });
+  for (let s = 0; s < 50; s++) { // hillClimbing breaks ties at random
+    seed(s);
+    const stuck = hillClimbing(plain);
+    assert.ok(String(stuck) !== String(goal) && stuck[1] > 2); // B stops above A
+    assert.ok(plain.actions(stuck).every((a) => plain.value(plain.result(stuck, a)) < plain.value(stuck)));
+    assert.deepEqual(hillClimbing(helped), goal);
   }
 });

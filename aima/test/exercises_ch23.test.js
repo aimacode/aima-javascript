@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Rules, Lexicon, Grammar, ProbRules, ProbLexicon, ProbGrammar, Chart, CYKParse } from '../nlp.js';
 import { expr, FolKB, folBcAsk } from '../logic.js';
-import { words } from '../nlp.js';
+import { words, E0, toCnfGrammar } from '../nlp.js';
+import { HiddenMarkovModel, viterbi } from '../probability.js';
 import { openData, mulberry32 } from '../learning.js';
 
 const close = (a, b, tol = 1e-12) => assert.ok(Math.abs(a - b) <= tol, `${a} != ${b}`);
@@ -235,4 +236,77 @@ test('ch23_ex20: the most probable order of four-word phrases under a bigram mod
   }
   // six times the 1 in 24 of a random order
   assert.ok(recovered >= 25, String(recovered));
+});
+
+// 23-Natural-Language-For-Communication/ex_10
+test('ch23_ex10: E0 in Chomsky normal form accepts the same sentences, by chart parsing and by CYK', () => {
+  const cnf = toCnfGrammar(E0);
+  for (const alts of Object.values(cnf.rules)) {
+    for (const rhs of alts) assert.ok(rhs.length === 2 && rhs.every((x) => x in cnf.rules || x in cnf.lexicon));
+    assert.ok(!alts.some((rhs) => rhs.includes('S')));
+  }
+  // CYK needs probabilities: 1 for every rule turns it into a recogniser
+  const asPcfg = new ProbGrammar('E0 CNF', Object.fromEntries(Object.entries(cnf.rules).map(([lhs, alts]) => [lhs, alts.map((r) => [r, 1])])),
+    Object.fromEntries(Object.entries(cnf.lexicon).map(([cat, ws]) => [cat, ws.map((w) => [w, 1])])));
+  // words with the same categories are interchangeable: one of each kind, all strings up to 3
+  const kinds = new Map();
+  for (const [word, cats] of E0.categories) { const k = [...new Set(cats)].sort().join(','); if (!kinds.has(k)) kinds.set(k, word); }
+  const reps = [...kinds.values()].sort();
+  let sentences = 0, all = [[]];
+  for (let n = 1; n <= 3; n++) {
+    all = all.flatMap((s) => reps.map((w) => [...s, w]));
+    for (const s of all) {
+      const accepted = new Chart(E0).parses(s).length > 0;
+      assert.equal(new Chart(cnf).parses(s).length > 0, accepted, s.join(' '));
+      assert.equal((CYKParse(s, asPcfg).get(`S,0,${n}`) ?? 0) > 0, accepted, s.join(' '));
+      if (accepted) sentences += 1;
+    }
+  }
+  assert.ok(sentences > 20, String(sentences));
+  // longer random sentences of E0, generated with a depth bound
+  const rng = mulberry32(10), pick = (xs) => xs[Math.floor(rng() * xs.length)];
+  const generate = (symbol, depth) => {
+    if (symbol in E0.lexicon && (!(symbol in E0.rules) || rng() < 0.5)) return [pick(E0.lexicon[symbol])];
+    if (depth === 0) return null;
+    const out = [];
+    for (const x of pick(E0.rules[symbol])) {
+      const part = generate(x, depth - 1);
+      if (part === null) return null;
+      out.push(...part);
+    }
+    return out;
+  };
+  const longer = [];
+  for (let i = 0; i < 500 && longer.length < 10; i++) { const s = generate('S', 6); if (s && s.length >= 5 && s.length <= 8) longer.push(s); }
+  assert.equal(longer.length, 10);
+  for (const s of longer) {
+    assert.ok(new Chart(cnf).parses(s).length > 0, s.join(' '));
+    assert.ok(CYKParse(s, asPcfg).get(`S,0,${s.length}`) > 0, s.join(' '));
+  }
+});
+
+// 23-Natural-Language-For-Communication/ex_21
+test('ch23_ex21: the most probable path of the phone HMM for [m]', () => {
+  // the HMM starts from X_0, so a silent Start state enters Onset
+  const states = ['Start', 'Onset', 'Mid', 'End', 'Final'];
+  const transition = [[0, 1, 0, 0, 0], [0, 0.3, 0.7, 0, 0], [0, 0, 0.9, 0.1, 0], [0, 0, 0, 0.4, 0.6], [0, 0, 0, 0, 1]];
+  const emission = { Onset: { C1: 0.5, C2: 0.2, C3: 0.3 }, Mid: { C3: 0.2, C4: 0.7, C5: 0.1 }, End: { C4: 0.1, C6: 0.5, C7: 0.4 } };
+  const sensor = Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((k) => [`C${k}`, states.map((st) => emission[st]?.[`C${k}`] ?? 0)]));
+  const hmm = new HiddenMarkovModel(transition, sensor, [1, 0, 0, 0, 0], states);
+  const ev = ['C1', 'C2', 'C3', 'C4', 'C4', 'C6', 'C7'];
+  const joint = (path) => {
+    let p = 1, previous = 0;
+    path.forEach((st, i) => { const j = states.indexOf(st); p *= transition[previous][j] * sensor[ev[i]][j]; previous = j; });
+    return p;
+  };
+  const [path, probabilities] = viterbi(hmm, ev);
+  let best = 0;
+  for (let m = 0; m < 5 ** ev.length; m++) best = Math.max(best, joint(ev.map((_, i) => states[Math.floor(m / 5 ** i) % 5])));
+  assert.equal(joint(path), best);
+  assert.deepEqual(path, ['Onset', 'Onset', 'Mid', 'Mid', 'Mid', 'End', 'End']);
+  const expected = (0.5 * 0.2 * 0.2 * 0.7 * 0.7 * 0.5 * 0.4) * (0.3 * 0.7 * 0.9 * 0.9 * 0.1 * 0.4);
+  close(best, expected);
+  assert.ok(Math.abs(expected - 1.33358e-5) < 1e-10);
+  // viterbi gives the probability of the best path divided by P(C1) = 0.5
+  close(probabilities.at(-1) * 0.5, expected);
 });

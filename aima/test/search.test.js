@@ -9,8 +9,10 @@ import {
   bidirectionalBreadthFirstSearch, bidirectionalSearch, greedyBestFirstGraphSearch, astarSearch, astarTreeSearch,
   iterativeDeepeningAstarSearch, recursiveBestFirstSearch, smaStarSearch, hillClimbing, stochasticHillClimbing,
   firstChoiceHillClimbing, randomRestartHillClimbing, localBeamSearch, simulatedAnnealing, andOrGraphSearch,
-  geneticAlgorithm, initPopulation, OnlineSearchProblem, OnlineDFSAgent, LRTAStarAgent,
+  geneticAlgorithm, initPopulation, OnlineSearchProblem, OnlineDFSAgent, LRTAStarAgent, SlidingManipulatorsProblem,
+  PolygonNavigationProblem, PolygonNavigationAgentProgram,
 } from '../search.js';
+import { PolygonObstacle } from '../agents.js';
 
 const romania = () => new GraphProblem('Arad', 'Bucharest', romaniaMap);
 const optimal = ['Sibiu', 'Rimnicu', 'Pitesti', 'Bucharest'];
@@ -407,4 +409,35 @@ test('search edge cases: a single city, ties, one state, zero generations', () =
   const population = [[0, 0], [1, 1], [1, 0]];
   assert.deepEqual(geneticAlgorithm(population, (x) => x[0] + x[1], [0, 1], null, 0), [1, 1]);
   assert.deepEqual(initPopulation(0, [0, 1], 3), []);
+});
+
+test('SlidingManipulatorsProblem (exercises 25.3 and 25.4)', () => {
+  const problem = new SlidingManipulatorsProblem([-0.5, 7], [-0.5, -7]);
+  assert.ok(problem.free([0, 2]) && !problem.free([1.5, -1.5]));
+  assert.equal(SlidingManipulatorsProblem.blocksDistance([-0.5, 7]), 5);
+  assert.equal(SlidingManipulatorsProblem.blocksDistance([5, 6]), 5);
+  assert.equal(problem.defaultPotential([0, 2]), Infinity);
+  assert.equal(problem.value([-0.5, -7]), -1 / 25);
+  const sorted = (xs) => xs.map(String).sort();
+  assert.deepEqual(sorted(problem.actions([-0.5, 2])), sorted([[-0.5, 0], [0, 0.5], [0.5, 0]])); // B cannot go down
+  assert.deepEqual(sorted(problem.actions([10, 10])), sorted([[-0.5, 0], [0, -0.5]]));
+});
+
+test('PolygonNavigationProblem and PolygonNavigationAgentProgram (exercises 3.9 and 4.12)', () => {
+  const square = new PolygonObstacle([[1, 1], [3, 1], [3, 3], [1, 3]]);
+  const problem = new PolygonNavigationProblem([0, 2], [4, 2], [square]);
+  const acts = problem.actions([0, 2]).map(String);
+  assert.ok(!acts.includes('4,2') && acts.includes('1,1'));
+  assert.ok(Math.abs(astarSearch(problem).pathCost - (2 * Math.SQRT2 + 2)) < 1e-9);
+  // from (0, 2) the agent sees the two near vertices; it localises and heads for one
+  const program = new PolygonNavigationAgentProgram([square], [4, 2]);
+  const action = program.program([[1, -1], [1, 1]]);
+  assert.deepEqual(program.state, [0, 2]);
+  assert.ok(['1,-1', '1,1'].includes(String(action)));
+  // with no obstacle in the way it goes straight to the goal, and then stays
+  const free = new PolygonNavigationAgentProgram([square], [0, 5]);
+  assert.deepEqual(free.program([[1, -1], [1, 1]]), [0, 3]);
+  const view = square.coordinates.filter((v) => problem.visible([0, 5], v)).map(([x, y]) => [x, y - 5]);
+  assert.deepEqual(free.program(view), [0, 0]);
+  assert.deepEqual(free.state, [0, 5]);
 });

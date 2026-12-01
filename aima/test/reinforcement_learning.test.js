@@ -5,6 +5,8 @@ import {
   PassiveTDAgent, ExploratoryADPAgent, QLearningAgent, SARSALearningAgent, runSingleTrial, NORTH, SOUTH, EAST, WEST,
 } from '../reinforcement_learning.js';
 import { mulberry32 } from '../learning.js';
+import { ticTacToeFeatures, linearEvaluation, linearEvaluationPlayer, tdSelfPlay } from '../reinforcement_learning.js';
+import { TicTacToe } from '../games.js';
 
 const policy = new Map([
   ['0,2', EAST], ['1,2', EAST], ['2,2', EAST], ['3,2', null],
@@ -124,4 +126,19 @@ test('edge cases: a start in a terminal state, empty trials, a zero step size, k
   // with Ne = 0 the agent exploits at once: on ties the first action is taken
   const greedyAgent = new QLearningAgent(atGoal, 0, 2);
   assert.equal(greedyAgent.explore([0, 0]), atGoal.actlist[0]);
+});
+
+test('tdSelfPlay learns a linear tic-tac-toe evaluation (Exercise 21.9)', () => {
+  const game = new TicTacToe(), play = (...moves) => moves.reduce((s, m) => game.result(s, m), game.initial);
+  // X in the centre and in a corner, O in the opposite corner: no pairs yet
+  assert.deepEqual(ticTacToeFeatures(play([2, 2], [1, 1], [3, 3])), [5, 2, 1, 0, 0, 0, 0, 0]);
+  const state = play([2, 2], [1, 1], [3, 2]);
+  assert.equal(ticTacToeFeatures(state)[6], 1); // a pair of X, with O to move
+  const weights = tdSelfPlay(game, ticTacToeFeatures, { episodes: 20, rng: mulberry32(0) });
+  assert.equal(weights.length, 8);
+  const player = linearEvaluationPlayer(weights, ticTacToeFeatures);
+  assert.ok(game.actions(state).some((m) => m === player(game, state)));
+  assert.ok(Number.isFinite(linearEvaluation(game, weights, ticTacToeFeatures, play([1, 1]))));
+  // a final state has its true utility
+  assert.equal(linearEvaluation(game, weights, ticTacToeFeatures, play([1, 1], [2, 1], [1, 2], [2, 2], [1, 3])), 1);
 });
