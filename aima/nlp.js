@@ -306,9 +306,9 @@ export function HITS(query, pagesIndex, pagesContent) {
 // ______________________________________________________________________________
 // Grammars (section 23.2)
 
-/** Rules from strings such as {A: 'B C | D E'} to {A: [['B', 'C'], ['D', 'E']]}. */
+/** Rules from strings such as {A: 'B C | D E'} to {A: [['B', 'C'], ['D', 'E']]}; an empty alternative is the empty string. */
 export function Rules(rules) {
-  return Object.fromEntries(Object.entries(rules).map(([lhs, rhs]) => [lhs, rhs.split('|').map((alt) => alt.trim().split(/\s+/))]));
+  return Object.fromEntries(Object.entries(rules).map(([lhs, rhs]) => [lhs, rhs.split('|').map((alt) => alt.trim().split(/\s+/).filter(Boolean))]));
 }
 
 /** A lexicon from strings such as {Article: 'the | a'} to {Article: ['the', 'a']}. */
@@ -487,9 +487,13 @@ export class Chart {
     }
   }
 
-  predictor([, j, , , Bb]) {
+  predictor([i, j, A, alpha, Bb]) {
     const B = Bb[0];
     if (B in this.grammar.rules) for (const rhs of this.grammar.rewritesFor(B)) this.addEdge([j, j, B, [], rhs]);
+    // B already derived the empty string at j: move over it
+    for (const edge of [...this.chart[j]]) {
+      if (edge[0] === j && edge[2] === B && edge[4].length === 0) this.addEdge([i, j, A, [...alpha, edge], Bb.slice(1)]);
+    }
   }
 
   extender(edge) {
