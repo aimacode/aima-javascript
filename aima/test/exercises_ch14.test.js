@@ -33,16 +33,17 @@ function checkCoins(heads, best) {
   const z = Object.values(like).reduce((a, b) => a + b, 0);
   for (const c of Object.keys(heads)) { close(en.get(c), el.get(c)); close(en.get(c), like[c] / z); }
   assert.equal(Object.keys(heads).reduce((a, b) => (en.get(a) >= en.get(b) ? a : b)), best);
+  return Object.keys(heads).map((c) => en.get(c).toFixed(3));
 }
 
 // 14-Probabilistic-Reasoning/ex_1
 test('ch14_ex1: the coin most likely drawn after two heads and one tail (0.2, 0.6, 0.8)', () => {
-  checkCoins({ a: 0.2, b: 0.6, c: 0.8 }, 'b');
+  assert.deepEqual(checkCoins({ a: 0.2, b: 0.6, c: 0.8 }, 'b'), ['0.105', '0.474', '0.421']); // as in the community answer
 });
 
 // 14-Probabilistic-Reasoning/ex_2
 test('ch14_ex2: the coin most likely drawn after two heads and one tail (0.3, 0.6, 0.75)', () => {
-  checkCoins({ a: 0.3, b: 0.6, c: 0.75 }, 'b');
+  assert.deepEqual(checkCoins({ a: 0.3, b: 0.6, c: 0.75 }, 'b'), ['0.181', '0.414', '0.405']); // as in the community answer
 });
 
 // 14-Probabilistic-Reasoning/ex_3
@@ -81,6 +82,7 @@ test('ch14_ex4: arc reversal keeps the joint distribution and does not reduce th
     }
     const params = (bn) => bn.nodes.reduce((s, n) => s + n.cpt.size, 0);
     assert.ok(params(reversed) >= params(net));
+    assert.deepEqual([params(net), params(reversed)], [15, 27]); // as in the community answer
   }
 });
 
@@ -93,6 +95,10 @@ test('ch14_ex5: Burglary and Earthquake are independent, but not given Alarm', (
   const ga = enumerationAsk('Burglary', { Alarm: T }, burglary).get(T);
   const gae = enumerationAsk('Burglary', { Alarm: T, Earthquake: T }, burglary).get(T);
   assert.ok(Math.abs(ga - gae) > 0.1);
+  // as in the community answer
+  const quake = enumerationAsk('Earthquake', { Alarm: T }, burglary).get(T);
+  assert.deepEqual([ga, quake, gae].map((x) => x.toFixed(4)), ['0.3736', '0.2310', '0.0033']);
+  assert.equal((fullJoint(burglary, { Alarm: T, Burglary: T, Earthquake: T }) / fullJoint(burglary, { Alarm: T })).toFixed(5), '0.00076');
 });
 
 // 14-Probabilistic-Reasoning/ex_6
@@ -124,6 +130,24 @@ test('ch14_ex7: the gene of the child in network (a) and the equilibrium q = 1/2
   for (const q of [0.1, 0.3, 0.5, 0.9]) close(enumerationAsk('Gc', {}, net(q)).get(T), map(q));
   close(map(0.5), 0.5);
   close(enumerationAsk('Gc', {}, net(0.5)).get(T), 0.5);
+  // as in the community answer
+  assert.deepEqual([0.1, 0.5, 0.8].map((q) => enumerationAsk('Gc', {}, net(q)).get(T).toFixed(2)), ['0.14', '0.50', '0.77']);
+});
+
+// 14-Probabilistic-Reasoning/ex_9
+test('ch14_ex9: the car network, its parameters and the noisy-AND of Starts', () => {
+  const starts = cpt(3, ([i, g, s]) => (i && g ? (s ? 0.99 : 0.10) : 0));
+  const net = new BayesNet([['IcyWeather', '', 0.05], ['Gas', '', 0.95], ['Battery', 'IcyWeather', { T: 0.80, F: 0.95 }],
+    ['StarterMotor', 'IcyWeather', { T: 0.90, F: 0.98 }], ['Radio', 'Battery', { T: 0.95, F: 0 }],
+    ['Ignition', 'Battery', { T: 0.97, F: 0 }], ['Starts', 'Ignition Gas StarterMotor', starts], ['Moves', 'Starts', { T: 0.90, F: 0 }]]);
+  assert.ok(net.variables.length === 8 && 2 ** 8 - 1 === 255); // as in the community answer
+  assert.equal(net.variables.reduce((sum, v) => sum + 2 ** net.variableNode(v).parents.length, 0), 20); // as in the community answer
+  // Starts is a noisy-AND with r = 0.99, q_Ignition = q_Gas = 0 and q_StarterMotor = 0.1 / 0.99
+  const r = 0.99, q = { Ignition: 0, Gas: 0, StarterMotor: 0.1 / 0.99 }, node = net.variableNode('Starts');
+  for (const vs of bools(3)) {
+    const event = Object.fromEntries(node.parents.map((p, i) => [p, vs[i]]));
+    close(node.p(T, event), r * node.parents.reduce((prod, p, i) => prod * (vs[i] ? 1 : q[p]), 1), 1e-12);
+  }
 });
 
 // The noisy-OR Fever network of Section 13.2.2 and its deterministic version with inhibitors
@@ -146,6 +170,8 @@ test('ch14_ex10: noisy-OR equals the deterministic network with inhibition varia
       }
     }
   }
+  // as in the community answer: with cold and flu and no malaria the fever has probability 1 - 0.6 * 0.2
+  close(enumerationAsk('Fever', { Cold: T, Flu: T, Malaria: F }, det).get(T), 0.88);
 });
 
 // 14-Probabilistic-Reasoning/ex_11
@@ -162,6 +188,7 @@ test('ch14_ex11: a two-node linear Gaussian network has the analytic covariance'
   close(cov(xs, xs), s1 * s1, 0.15);
   close(cov(xs, ys), a * s1 * s1, 0.1);
   close(cov(ys, ys), a * a * s1 * s1 + s2 * s2, 0.1);
+  assert.deepEqual([s1 ** 2, a * s1 ** 2, a * a * s1 ** 2 + s2 ** 2], [4, 2, 2]); // as in the community answer
   // the density of the linear-Gaussian node is that of the conditional N(a x1 + b, s2^2)
   const x1 = 0.7, x2 = 0.1, z = (x2 - a * x1 - b) / s2;
   close(gaussianProbability({ a: { X1: a }, b, sigma: s2 }, { X1: x1 }, x2), Math.exp(-z * z / 2) / (s2 * Math.sqrt(2 * Math.PI)));
@@ -179,6 +206,12 @@ test('ch14_ex13: the nuclear alarm network gives the same P(T | a, not FA, not F
   close(eliminationAsk('T', e, net).get(T), en);
   const h = 0.1 * (1 - 0.3) * x, nrm = 0.9 * (1 - 0.05) * (1 - x);
   close(en, h / (h + nrm));
+  // the network of the community answer: y does not appear in the posterior, as in the community answer
+  const answerNet = (yHigh, yLow) => new BayesNet([['T', '', 0.05], ['FG', 'T', { T: 0.3, F: 0.01 }], ['FA', '', 0.02],
+    ['G', 'T FG', cpt(2, ([t, fg]) => (fg ? (t ? yHigh : yLow) : (t ? x : 1 - x)))], ['A', 'G FA', cpt(2, ([g, fa]) => (!fa && g ? 1 : 0))]]);
+  const expected = 0.05 * 0.7 * x / (0.05 * 0.7 * x + 0.95 * 0.99 * (1 - x));
+  close(enumerationAsk('T', e, answerNet(y, 1 - y)).get(T), expected);
+  close(enumerationAsk('T', e, answerNet(0.9, 0.1)).get(T), expected);
 });
 
 // The telescope network (ii): N -> M1 <- F1, N -> M2 <- F2
@@ -207,6 +240,15 @@ test('ch14_ex14: the telescope CPT sums to 1 and M1 = 1, M2 = 3 rule out N = 1 a
   assert.equal(post.get(1), 0);
   assert.equal(post.get(3), 0);
   close(post.get(2), 1);
+  // as in the community answer: the table of P(M1 | N), with e/2 for each direction of error (e = 0.1, f = 0.05)
+  const answer = telescope(0.05, 0.05), ea = 0.1, fa = 0.05;
+  const table = { 1: [fa + ea / 2 * (1 - fa), (1 - ea) * (1 - fa), ea / 2 * (1 - fa), 0, 0],
+    2: [fa, ea / 2 * (1 - fa), (1 - ea) * (1 - fa), ea / 2 * (1 - fa), 0],
+    3: [fa, 0, ea / 2 * (1 - fa), (1 - ea) * (1 - fa), ea / 2 * (1 - fa)] };
+  for (const [n, row] of Object.entries(table)) row.forEach((value, m) => close(enumerationAsk('M1', { N: Number(n) }, answer).get(m), value, 1e-12));
+  // as in the community answer: the numbers of stars compatible with M1 = 1 and M2 = 3
+  const possible = (n, m) => Math.abs(m - n) <= 1 || (n <= 3 ? m === 0 : m <= n - 3);
+  assert.deepEqual([...Array(11).keys()].filter((n) => possible(n, 1) && possible(n, 3)), [2, 4, 6, 7, 8, 9, 10]);
 });
 
 // 14-Probabilistic-Reasoning/ex_15
@@ -216,6 +258,10 @@ test('ch14_ex15: P(N | M1 = 2, M2 = 2) by enumeration and elimination', () => {
   const like = (n) => ((1 - f) * (n === 2 ? 1 - 2 * e : e)) ** 2;
   const z = like(1) + like(2) + like(3);
   for (const n of [1, 2, 3]) { close(en.get(n), el.get(n)); close(en.get(n), like(n) / z); }
+  // as in the community answer: <(e/2)^2, (1 - e)^2, (e/2)^2> normalized, with e = 0.1
+  const answer = enumerationAsk('N', ev, telescope(0.05, 0.05));
+  close(answer.get(2), 0.81 / (0.81 + 2 * 0.0025));
+  assert.deepEqual([1, 2, 3].map((n) => answer.get(n).toFixed(4)), ['0.0031', '0.9939', '0.0031']);
 });
 
 // The politics network of the exercise: B, I, M, G, J
@@ -230,6 +276,12 @@ test('ch14_ex16: P(b, i, not m, g, j) and P(J | b, i, m) on the politics network
   const e = { B: T, I: T, M: T };
   close(enumerationAsk('J', e, politics).get(T), eliminationAsk('J', e, politics).get(T));
   close(enumerationAsk('J', e, politics).get(T), 0.9 * 0.9);
+  // as in the community answer
+  close(fullJoint(politics, { B: T, I: T, M: F, G: T, J: T }), 0.2916);
+  // (a)(ii) holds, (a)(i) does not, and G is independent of B and M given not I
+  for (const [g, i] of [[T, T], [F, T], [F, F]]) close(enumerationAsk('J', { G: g }, politics).get(T), enumerationAsk('J', { G: g, I: i }, politics).get(T));
+  assert.ok(Math.abs(fullJoint(politics, { B: T, I: T, M: T }) - 0.9 * enumerationAsk('I', {}, politics).get(T) * 0.1) > 1e-6);
+  for (const [b, m] of bools(2)) assert.equal(enumerationAsk('G', { B: b, I: F, M: m }, politics).get(T), 0);
 });
 
 // 14-Probabilistic-Reasoning/ex_17
@@ -237,6 +289,10 @@ test('ch14_ex17: P(b, i, m, not g, j) = 0 and P(J | b, i, m) on the politics net
   close(fullJoint(politics, { B: T, I: T, M: T, G: F, J: T }), 0.9 * 0.1 * 0.9 * 0.1 * 0);
   const e = { B: T, I: T, M: T };
   close(enumerationAsk('J', e, politics).get(T), eliminationAsk('J', e, politics).get(T));
+  // as in the community answer: 0 and 0.81, and G independent of B and M given ~I
+  assert.equal(fullJoint(politics, { B: T, I: T, M: T, G: F, J: T }), 0);
+  close(enumerationAsk('J', e, politics).get(T), 0.81);
+  for (const [b, m] of bools(2)) assert.equal(enumerationAsk('G', { B: b, I: F, M: m }, politics).get(T), 0);
 });
 
 // A copy of bn whose nodes count the calls of p
@@ -269,6 +325,13 @@ test('ch14_ex18: elimination equals enumeration; on chains it is linear, enumera
     assert.equal(el[i] - el[i - 1], el[1] - el[0]);
     assert.ok(en[i] / en[i - 1] > 1.9);
   }
+  // as in the community answer: CPT lookups, and P(B | j, m)
+  assert.equal(eliminationAsk('Burglary', e, burglary).get(T).toFixed(3), '0.284');
+  const lookups = (ask) => { const c = counted(burglary); try { ask('Burglary', e, burglary); return c.n; } finally { for (const node of burglary.nodes) delete node.p; } };
+  assert.deepEqual([lookups(enumerationAsk), lookups(eliminationAsk)], [30, 16]);
+  assert.deepEqual(en, [4, 5, 6, 7, 8, 9].map((n) => 3 * 2 ** (n - 1) - 2));
+  assert.deepEqual(en, [22, 46, 94, 190, 382, 766]);
+  assert.deepEqual(el, [4, 5, 6, 7, 8, 9].map((n) => 4 * n - 4));
 });
 
 // 14-Probabilistic-Reasoning/ex_19
@@ -297,6 +360,11 @@ test('ch14_ex19: 3-SAT as a Bayesian network: P(S) > 0 iff satisfiable, 2^n P(S)
     const sentence = expr(clauses.map((cl) => `(${cl.join(' | ')})`).join(' & '));
     assert.equal(ps > 0, dpllSatisfiable(sentence) !== false);
   }
+  // as in the community answer: (X1 | X2 | ~X3) & (~X1 | X2 | X3) has 12 models over X0..X3
+  const or3 = (signs) => cpt(3, (vs) => (vs.some((v, i) => v === signs[i]) ? 1 : 0));
+  const net = new BayesNet([['X0', '', 0.5], ['X1', '', 0.5], ['X2', '', 0.5], ['X3', '', 0.5],
+    ['C0', 'X1 X2 X3', or3([T, T, F])], ['C1', 'X1 X2 X3', or3([F, T, T])], ['All', 'C0 C1', cpt(2, (vs) => (vs.every(Boolean) ? 1 : 0))]]);
+  close(enumerateAll(net.variables, { All: T }, net), 12 / 16);
 });
 
 // 14-Probabilistic-Reasoning/ex_20
@@ -320,6 +388,21 @@ test('ch14_ex20: CDF and alias-table samplers match the target distribution', ()
     for (let n = 0; n < N; n++) counts[sample()] += 1;
     counts.forEach((c, i) => close(c / N, p[i], 0.015));
   }
+  // the alias table of the community answer, built in the same way: as in the community answer
+  const aliasTable = (q) => {
+    const n = q.length, sc = q.map((x) => x * n), pr = Array(n).fill(1), al = [...Array(n).keys()];
+    const sm = [...sc.keys()].filter((i) => sc[i] < 1), lg = [...sc.keys()].filter((i) => sc[i] >= 1);
+    while (sm.length && lg.length) {
+      const sIdx = sm.pop(), lIdx = lg.pop();
+      pr[sIdx] = sc[sIdx]; al[sIdx] = lIdx;
+      sc[lIdx] -= 1 - sc[sIdx];
+      (sc[lIdx] < 1 ? sm : lg).push(lIdx);
+    }
+    return [pr, al];
+  };
+  const [pr, al] = aliasTable([0.1, 0.4, 0.2, 0.3]);
+  [0.4, 1, 0.8, 0.4].forEach((x, i) => close(pr[i], x, 1e-12));
+  assert.deepEqual(al, [3, 1, 3, 1]);
 });
 
 // 14-Probabilistic-Reasoning/ex_21
@@ -348,6 +431,12 @@ test('ch14_ex21: the stationary distribution of the Gibbs chain gives P(Rain | s
   for (let n = 0; n < 500; n++) pi = pi.map((_, j) => pi.reduce((s, x, i) => s + x * Q[i][j], 0));
   const rain = states.reduce((s, [, r], i) => s + (r ? pi[i] : 0), 0);
   close(rain, enumerationAsk('Rain', e, sprinkler).get(T), 1e-9);
+  // as in the community answer, with the states (Cloudy, Rain) in the order TT, TF, FT, FF
+  const order = [[T, T], [T, F], [F, T], [F, F]].map(([c, r]) => states.findIndex((st) => st[0] === c && st[1] === r));
+  const answerQ = [[0.6296, 0.0926, 0.2778, 0], [0.4074, 0.1164, 0, 0.4762], [0.2222, 0, 0.3856, 0.3922], [0, 0.0238, 0.1078, 0.8683]];
+  order.forEach((i, a) => order.forEach((j, b) => close(Q[i][j], answerQ[a][b], 1e-4)));
+  [0.1424, 0.0324, 0.1780, 0.6472].forEach((x, a) => close(pi[order[a]], x, 1e-4));
+  assert.equal(rain.toFixed(4), '0.3204');
 });
 
 // 14-Probabilistic-Reasoning/ex_24
@@ -370,4 +459,13 @@ test('ch14_ex24: the third match given A beats B and draws with C; Gibbs approac
   assert.ok(exact.get('loss') > exact.get('win'));
   const gibbs = gibbsAsk('BC', e, net, 4000, new RNG(24));
   for (const o of outcomes) close(gibbs.get(o), exact.get(o), 0.03);
+  // as in the community answer: its table of P(win | d), with P(loss | d) = P(win | -d)
+  const win = { '-3': 0.05, '-2': 0.1, '-1': 0.2, 0: 0.35, 1: 0.5, 2: 0.7, 3: 0.85 }, answerMatch = {};
+  for (const x of Q) for (const y of Q) answerMatch[`${x},${y}`] = [win[x - y], 1 - win[x - y] - win[y - x], win[y - x]];
+  const answerNet = new DiscreteBayesNet([['A', '', Q, prior], ['B', '', Q, prior], ['C', '', Q, prior],
+    ['AB', 'A B', outcomes, answerMatch], ['AC', 'A C', outcomes, answerMatch], ['BC', 'B C', outcomes, answerMatch]]);
+  const answer = enumerationAsk('BC', e, answerNet);
+  assert.deepEqual(outcomes.map((o) => answer.get(o).toFixed(3)), ['0.290', '0.251', '0.460']);
+  assert.deepEqual(['A', 'B', 'C'].map((t) => Q.reduce((sum, q) => sum + q * enumerationAsk(t, e, answerNet).get(q), 0).toFixed(2)),
+    ['1.94', '1.02', '1.61']);
 });
