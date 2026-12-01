@@ -1,0 +1,250 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  Action, PlanningProblem, goalTest, airCargo, spareTire, threeBlockTower, simpleBlocksWorld, haveCakeAndEatCakeToo,
+  shoppingProblem, socksAndShoes, blocksWorld, doubleTennisProblem, ForwardPlan, BackwardPlan, Graph, GraphPlan,
+  linearize, Linearize, CSPlan, SATPlan, satPlan, dpllSatisfiable, PartialOrderPlanner, HLA, AngelicHLA, AngelicNode,
+  RealWorldPlanningProblem, jobShopProblem, goToSFO,
+} from '../planning.js';
+
+const factories = { airCargo, spareTire, threeBlockTower, simpleBlocksWorld, haveCakeAndEatCakeToo, shoppingProblem,
+  socksAndShoes };
+
+/** Execute a plan of ground actions on a fresh problem and check that it reaches the goals. */
+function reachesGoal(factory, plan) {
+  const p = factory();
+  for (const a of plan) p.act(String(a));
+  return p.goalTest();
+}
+
+test('Action substitutes, checks and applies (Section 11.1)', () => {
+  const a = new Action('Load(c, p, a)', 'At(c, a) & At(p, a) & Cargo(c) & Plane(p) & Airport(a)', 'In(c, p) & ~At(c, a)');
+  const args = ['C1', 'P1', 'SFO'];
+  assert.equal(a.substitute('Load(c, p, a)', args), 'Load(C1, P1, SFO)');
+  const state = ['At(C1, SFO)', 'At(C2, JFK)', 'At(P1, SFO)', 'At(P2, JFK)', 'Cargo(C1)', 'Cargo(C2)', 'Plane(P1)',
+    'Plane(P2)', 'Airport(SFO)', 'Airport(JFK)'];
+  assert.ok(a.checkPrecond(state, args));
+  const next = a.act(state, args);
+  assert.ok(next.includes('In(C1, P1)') && next.includes('NotAt(C1, SFO)') && !next.includes('At(C1, SFO)'));
+  assert.ok(!a.checkPrecond(next, args));
+});
+
+test('the problems of the chapter are solved by their book plans (Figures 11.1-11.3, 11.12)', () => {
+  assert.ok(!airCargo().goalTest());
+  assert.ok(reachesGoal(airCargo, ['Load(C1 , P1, SFO)', 'Fly(P1, SFO, JFK)', 'Unload(C1, P1, JFK)',
+    'Load(C2, P2, JFK)', 'Fly(P2, JFK, SFO)', 'Unload(C2, P2, SFO)']));
+  assert.ok(reachesGoal(spareTire, ['Remove(Flat, Axle)', 'Remove(Spare, Trunk)', 'PutOn(Spare, Axle)']));
+  assert.throws(() => reachesGoal(spareTire, ['PutOn(Spare, Axle)']));
+  assert.ok(reachesGoal(threeBlockTower, ['MoveToTable(C, A)', 'Move(B, Table, C)', 'Move(A, Table, B)']));
+  assert.ok(reachesGoal(simpleBlocksWorld, ['ToTable(A, B)', 'FromTable(B, A)', 'FromTable(C, B)']));
+  assert.ok(reachesGoal(haveCakeAndEatCakeToo, ['Eat(Cake)', 'Bake(Cake)']));
+  assert.ok(reachesGoal(shoppingProblem, ['Go(Home, HW)', 'Buy(Drill, HW)', 'Go(HW, SM)', 'Buy(Banana, SM)', 'Buy(Milk, SM)']));
+  assert.ok(reachesGoal(() => blocksWorld('On(A, Table) & On(B, A) & Clear(B)', 'On(A, B)', ['A', 'B']),
+    ['MoveToTable(B, A)', 'Move(A, Table, B)']));
+});
+
+test('doubleTennisProblem (Figure 18.1) has goals with a variable', () => {
+  const p = doubleTennisProblem();
+  assert.ok(!goalTest(p.goals, p.initial));
+  for (const a of ['Go(A, RightBaseLine, LeftBaseLine)', 'Hit(A, Ball, RightBaseLine)', 'Go(A, LeftNet, RightBaseLine)']) p.act(a);
+  assert.ok(goalTest(p.goals, p.initial));
+});
+
+test('expandActions and expandFluents ground the schemas over the objects', () => {
+  const counts = (f) => [f().expandActions().length, f().expandFluents().length];
+  assert.deepEqual(counts(spareTire), [9, 10]);
+  assert.deepEqual(counts(airCargo), [20, 18]);
+  assert.deepEqual(counts(haveCakeAndEatCakeToo), [2, 2]);
+  assert.deepEqual(counts(socksAndShoes), [4, 4]);
+  assert.deepEqual(counts(simpleBlocksWorld), [12, 12]);
+  assert.deepEqual(counts(threeBlockTower), [18, 16]);
+  assert.deepEqual(counts(shoppingProblem), [12, 20]);
+});
+
+test('ForwardPlan with A* and the ignore-delete-lists heuristic (Sections 11.2.1, 11.3)', () => {
+  for (const [f, n] of [[spareTire, 3], [haveCakeAndEatCakeToo, 2], [threeBlockTower, 3], [simpleBlocksWorld, 3],
+    [airCargo, 6]]) {
+    const plan = new ForwardPlan(f()).search();
+    assert.equal(plan.length, n);
+    assert.ok(reachesGoal(f, plan));
+  }
+  // the relaxed cake problem is solved by eating; PutOn needs a negative literal no relaxed action adds
+  const cake = new ForwardPlan(haveCakeAndEatCakeToo());
+  assert.equal(cake.h(cake.initial), 1);
+  const tire = new ForwardPlan(spareTire());
+  assert.equal(tire.h(tire.initial), Infinity);
+});
+
+test('BackwardPlan with A* (Section 11.2.2)', () => {
+  for (const [f, n] of [[spareTire, 3], [haveCakeAndEatCakeToo, 2], [threeBlockTower, 3], [simpleBlocksWorld, 3]]) {
+    const plan = new BackwardPlan(f()).search();
+    assert.equal(plan.length, n);
+    assert.ok(reachesGoal(f, [...plan].reverse()));
+  }
+});
+
+test('Graph adds one level per expansion', () => {
+  const g = new Graph(spareTire());
+  g.expandGraph();
+  assert.equal(g.levels.length, 2);
+  assert.ok(g.levels[1].currentState.includes('At(Flat, Ground)'));
+  assert.ok(g.levels[0].currentActionLinks.has('Remove(Flat, Axle)'));
+});
+
+test('GraphPlan (Figure 11.11) and Linearize', () => {
+  const expect = { spareTire: ['Remove(Flat, Axle)', 'Remove(Spare, Trunk)', 'PutOn(Spare, Axle)'],
+    haveCakeAndEatCakeToo: ['Eat(Cake)', 'Bake(Cake)'],
+    airCargo: ['Load(C1, P1, SFO)', 'Load(C2, P2, JFK)', 'Fly(P1, SFO, JFK)', 'Fly(P2, JFK, SFO)', 'Unload(C1, P1, JFK)',
+      'Unload(C2, P2, SFO)'],
+    threeBlockTower: ['MoveToTable(C, A)', 'Move(B, Table, C)', 'Move(A, Table, B)'],
+    simpleBlocksWorld: ['ToTable(A, B)', 'FromTable(B, A)', 'FromTable(C, B)'] };
+  for (const [name, actions] of Object.entries(expect)) {
+    const plan = linearize(new GraphPlan(factories[name]()).execute());
+    for (const a of actions) assert.ok(plan.includes(a), `${name}: ${a} not in ${plan}`);
+  }
+  const shopping = linearize(new GraphPlan(shoppingProblem()).execute());
+  for (const a of ['Buy(Drill, HW)', 'Buy(Banana, SM)', 'Buy(Milk, SM)']) assert.ok(shopping.includes(a));
+  for (const name of ['spareTire', 'airCargo', 'socksAndShoes', 'haveCakeAndEatCakeToo']) {
+    const order = new Linearize(factories[name]()).execute();
+    assert.ok(reachesGoal(factories[name], order), `${name}: ${order}`);
+  }
+  // unsolvable: the cake cannot be eaten without having it
+  assert.equal(new GraphPlan(new PlanningProblem('', 'Eaten(Cake)', [new Action('Eat(Cake)', 'Have(Cake)', 'Eaten(Cake)')])).execute(), null);
+});
+
+test('CSPlan (Section 11.2.3)', () => {
+  for (const [f, n] of [[spareTire, 3], [haveCakeAndEatCakeToo, 2], [threeBlockTower, 3], [simpleBlocksWorld, 3]]) {
+    const plan = CSPlan(f(), n);
+    assert.equal(plan.length, n);
+    assert.ok(reachesGoal(f, plan), String(plan));
+  }
+  assert.equal(CSPlan(spareTire(), 2), null);
+});
+
+test('dpllSatisfiable and satPlan on a small transition graph', () => {
+  assert.deepEqual(dpllSatisfiable(2, [[1, 2], [-1], [-2, 1]]), null);
+  const model = dpllSatisfiable(3, [[1, 2], [-1], [-2, 3]]);
+  assert.ok(!model[1] && model[2] && model[3]);
+  const t = new Map([['A', new Map([['Left', 'A'], ['Right', 'B']])], ['B', new Map([['Left', 'A'], ['Right', 'C']])],
+    ['C', new Map([['Left', 'B'], ['Right', 'C']])]]);
+  assert.equal(satPlan('A', t, (s) => s === 'C', 1), null);
+  assert.deepEqual(satPlan('A', t, (s) => s === 'C', 2), ['Right', 'Right']);
+});
+
+test('SATPlan (Section 11.2.3)', () => {
+  for (const [f, n] of [[spareTire, 3], [haveCakeAndEatCakeToo, 2], [threeBlockTower, 3], [simpleBlocksWorld, 3]]) {
+    const plan = SATPlan(f(), n);
+    assert.equal(plan.length, n);
+    assert.ok(reachesGoal(f, plan), String(plan));
+  }
+});
+
+test('PartialOrderPlanner selects the most constrained open precondition', () => {
+  let pop = new PartialOrderPlanner(spareTire());
+  let [G, act, achievers] = pop.findOpenPrecondition();
+  assert.equal(G, 'At(Spare, Axle)');
+  assert.equal(act, pop.finish);
+  assert.equal(achievers[0].name, 'PutOn');
+  pop = new PartialOrderPlanner(haveCakeAndEatCakeToo());
+  [G, act, achievers] = pop.findOpenPrecondition();
+  assert.equal(G, 'Eaten(Cake)');
+  assert.equal(achievers[0].name, 'Eat');
+  const edges = [['a', 'b'], ['a', 'c'], ['b', 'c'], ['b', 'd'], ['d', 'e'], ['e', 'c']];
+  assert.ok(!pop.cyclic(edges));
+  assert.ok(pop.cyclic([...edges, ['e', 'b']]));
+});
+
+test('PartialOrderPlanner finds valid partial-order plans (Section 11.2.4)', () => {
+  const pop = new PartialOrderPlanner(socksAndShoes());
+  assert.ok(pop.execute());
+  const levels = pop.plan().map((level) => [...level].map((a) => a.name).sort());
+  assert.deepEqual(levels, [['Start'], ['LeftSock', 'RightSock'], ['LeftShoe', 'RightShoe'], ['Finish']]);
+  for (const [name, f] of Object.entries(factories)) {
+    const planner = new PartialOrderPlanner(f());
+    assert.ok(planner.execute(), name);
+    const plan = planner.plan().flatMap((level) => [...level]).filter((a) => a.name !== 'Start' && a.name !== 'Finish');
+    assert.ok(plan.length && reachesGoal(f, plan), name);
+  }
+});
+
+test('jobShopProblem respects job order and resources (Figure 11.13)', () => {
+  const p = jobShopProblem();
+  assert.ok(!p.goalTest());
+  assert.throws(() => jobShopProblem().act(jobShopProblem().jobs[0][1]));
+  for (const job of [p.jobs[1][0], p.jobs[0][0], p.jobs[0][1], p.jobs[0][2], p.jobs[1][1], p.jobs[1][2]]) p.act(job);
+  assert.ok(p.goalTest());
+  assert.equal(p.resources.LugNuts, 460);
+});
+
+const library1 = {
+  HLA: ['Go(Home,SFO)', 'Go(Home,SFO)', 'Drive(Home, SFOLongTermParking)', 'Shuttle(SFOLongTermParking, SFO)', 'Taxi(Home, SFO)'],
+  steps: [['Drive(Home, SFOLongTermParking)', 'Shuttle(SFOLongTermParking, SFO)'], ['Taxi(Home, SFO)'], [], [], []],
+  precond: [['At(Home) & Have(Car)'], ['At(Home)'], ['At(Home) & Have(Car)'], ['At(SFOLongTermParking)'], ['At(Home)']],
+  effect: [['At(SFO) & ~At(Home)'], ['At(SFO) & ~At(Home) & ~Have(Cash)'], ['At(SFOLongTermParking) & ~At(Home)'],
+    ['At(SFO) & ~At(LongTermParking)'], ['At(SFO) & ~At(Home) & ~Have(Cash)']],
+};
+const library2 = {
+  HLA: ['Go(Home,SFO)', 'Go(Home,SFO)', 'Bus(Home, MetroStop)', 'Metro(MetroStop, SFO)', 'Metro(MetroStop, SFO)',
+    'Metro1(MetroStop, SFO)', 'Metro2(MetroStop, SFO)', 'Taxi(Home, SFO)'],
+  steps: [['Bus(Home, MetroStop)', 'Metro(MetroStop, SFO)'], ['Taxi(Home, SFO)'], [], ['Metro1(MetroStop, SFO)'],
+    ['Metro2(MetroStop, SFO)'], [], [], []],
+  precond: [['At(Home)'], ['At(Home)'], ['At(Home)'], ['At(MetroStop)'], ['At(MetroStop)'], ['At(MetroStop)'],
+    ['At(MetroStop)'], ['At(Home) & Have(Cash)']],
+  effect: [['At(SFO) & ~At(Home)'], ['At(SFO) & ~At(Home) & ~Have(Cash)'], ['At(MetroStop) & ~At(Home)'],
+    ['At(SFO) & ~At(MetroStop)'], ['At(SFO) & ~At(MetroStop)'], ['At(SFO) & ~At(MetroStop)'], ['At(SFO) & ~At(MetroStop)'],
+    ['At(SFO) & ~At(Home) & ~Have(Cash)']],
+};
+const goSFO = () => new HLA('Go(Home,SFO)', 'At(Home)', 'At(SFO) & ~At(Home)');
+const names = (plan) => plan.map(String);
+
+test('RealWorldPlanningProblem.refinements (Figure 11.4)', () => {
+  const r = RealWorldPlanningProblem.refinements(goSFO(), library1);
+  assert.deepEqual(r.map(names), [['Drive(Home, SFOLongTermParking)', 'Shuttle(SFOLongTermParking, SFO)'], ['Taxi(Home, SFO)']]);
+  assert.deepEqual(r[0][0].precond, ['At(Home)', 'Have(Car)']);
+  assert.deepEqual(r[1][0].effect, ['At(SFO)', 'NotAt(Home)', 'NotHave(Cash)']);
+});
+
+test('RealWorldPlanningProblem.hierarchicalSearch (Figure 11.5)', () => {
+  const prob = new RealWorldPlanningProblem('At(Home) & Have(Cash) & Have(Car)', 'At(SFO) & Have(Cash)', [goSFO()]);
+  assert.deepEqual(names(RealWorldPlanningProblem.hierarchicalSearch(prob, library1)),
+    ['Drive(Home, SFOLongTermParking)', 'Shuttle(SFOLongTermParking, SFO)']);
+  assert.deepEqual(names(RealWorldPlanningProblem.hierarchicalSearch(prob, library2)),
+    ['Bus(Home, MetroStop)', 'Metro1(MetroStop, SFO)']);
+  const [p, lib] = goToSFO();
+  assert.deepEqual(names(RealWorldPlanningProblem.hierarchicalSearch(p, lib)), ['Taxi(Home, SFO)']);
+  const recursive = { HLA: ['Walk()', 'Walk()', 'Step()'], steps: [['Step()', 'Walk()'], [], []],
+    precond: [['At(Home)'], ['At(Home)'], ['At(Home)']], effect: [['At(Home)'], ['At(Home)'], ['At(Home)']] };
+  const walk = new HLA('Walk()', 'At(Home)', 'At(Home)');
+  assert.equal(RealWorldPlanningProblem.hierarchicalSearch(new RealWorldPlanningProblem('At(Home)', 'At(Mars)', [walk]),
+    recursive, 8), null);
+  assert.notEqual(RealWorldPlanningProblem.hierarchicalSearch(new RealWorldPlanningProblem('At(Home)', 'At(Home)', [walk]),
+    recursive, 8), null);
+});
+
+test('AngelicHLA descriptions and reachable sets (Section 11.4.3)', () => {
+  assert.deepEqual(new AngelicHLA('Test', null, '$$A').effect, ['PosYesNotA']);
+  assert.deepEqual(new AngelicHLA('h1', 'B', 'A & $-B').angelicAction().map((h) => h.effect), [['A', 'NotB'], ['A']]);
+  assert.deepEqual(new AngelicHLA('h2', 'A', '$$A & $$C').angelicAction().map((h) => h.effect),
+    [['A', 'C'], ['NotA', 'C'], ['C'], ['A', 'NotC'], ['NotA', 'NotC'], ['NotC'], ['A'], ['NotA'], [null]]);
+  const h1 = new AngelicHLA('h1', 'B', '$+A & $-B '), h2 = new AngelicHLA('h2', 'A', '$$A & $$C');
+  const problem = new RealWorldPlanningProblem('B', 'A', [new HLA('h1', 'B', 'A & ~B'), new HLA('h2', 'A', 'A & C')]);
+  const plan = new AngelicNode(problem.initial, null, [h1, h2], [h1, h2]);
+  const opt = RealWorldPlanningProblem.reachOpt(problem.initial, plan);
+  assert.deepEqual(opt[1], [['A', 'NotB'], ['NotB'], ['B', 'A'], ['B']]);
+  assert.ok(problem.intersectsGoal(opt).length);
+  assert.ok(RealWorldPlanningProblem.isPrimitive(new AngelicNode('At(Home)', null, [new HLA('Taxi(Home,SFO)')]), library1));
+  assert.ok(!RealWorldPlanningProblem.isPrimitive(new AngelicNode('At(Home)', null, [goSFO()]), library1));
+});
+
+test('RealWorldPlanningProblem.angelicSearch (Figure 11.8)', () => {
+  const prob = new RealWorldPlanningProblem('At(Home) & Have(Cash) & Have(Car)', 'At(SFO) & Have(Cash)', [goSFO()]);
+  const initialPlan = () => [new AngelicNode(prob.initial, null,
+    [new AngelicHLA('Go(Home, SFO)', 'At(Home)', '$+At(SFO) & $-At(Home)')],
+    [new AngelicHLA('Go(Home, SFO)', 'At(Home)', '$+At(SFO) & ~At(Home)')])];
+  const plans = initialPlan();
+  assert.ok(!RealWorldPlanningProblem.makingProgress(plans[0], plans));
+  assert.deepEqual(names(RealWorldPlanningProblem.angelicSearch(prob, library1, initialPlan())),
+    ['Drive(Home, SFOLongTermParking)', 'Shuttle(SFOLongTermParking, SFO)']);
+  assert.deepEqual(names(RealWorldPlanningProblem.angelicSearch(prob, library2, initialPlan())),
+    ['Bus(Home, MetroStop)', 'Metro1(MetroStop, SFO)']);
+});

@@ -1,0 +1,277 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  RNG, DTAgentProgram, ProbDist, JointProbDist, eventValues, enumerateJointAsk, enumerateJoint, BayesNode, BayesNet,
+  DiscreteBayesNet, readBif, insurance, burglary, sprinkler, gaussianProbability, logisticProbability,
+  ContinuousBayesNode, enumerationAsk, eliminationAsk, priorSample, consistentWith, rejectionSampling,
+  likelihoodWeighting, gibbsAsk, HiddenMarkovModel, forward, forwardBackward, viterbi, fixedLagSmoothing,
+  particleFiltering, KalmanFilter, kalmanFilter, DynamicBayesNet, om, generateCitationWorld, generateSeismicWorld,
+  generateRadarWorld, FONT, render, generateImage, letterBigramModel, generateMarkovLetters, DecisionNetwork,
+  InformationGatheringAgent,
+} from '../probability.js';
+
+const close = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} != ${b}`);
+const closeAll = (xs, ys, tol = 1e-4) => { assert.equal(xs.length, ys.length); xs.forEach((x, i) => close(x, ys[i], tol)); };
+
+test('DTAgentProgram picks the action of maximum expected utility (Figure 12.1)', () => {
+  const belief = {
+    history: [], pRain: 0.5,
+    observe(action, percept) { this.history.push([action, percept]); this.pRain = percept === 'cloudy' ? 0.9 : 0.1; },
+    actions: () => ['take', 'leave'],
+    expectedOutcomeUtility(a) { return a === 'take' ? 0.8 : 1 - this.pRain; },
+  };
+  const program = DTAgentProgram(belief);
+  assert.equal(program('cloudy'), 'take');
+  assert.equal(program('sunny'), 'leave');
+  assert.deepEqual(belief.history, [[null, 'cloudy'], ['take', 'sunny']]);
+});
+
+test('ProbDist', () => {
+  const P = new ProbDist('Flip');
+  P.set('H', 0.25); P.set('T', 0.75);
+  assert.equal(P.get('H'), 0.25);
+  assert.equal(P.get('X'), 0);
+  const Q = new ProbDist('X', { lo: 125, med: 375, hi: 500 });
+  assert.deepEqual([Q.get('lo'), Q.get('med'), Q.get('hi')], [0.125, 0.375, 0.5]);
+});
+
+test('enumerateJointAsk on the dentist joint distribution (Figure 12.3)', () => {
+  const P = new JointProbDist(['Toothache', 'Cavity', 'Catch']);
+  const T = true, F = false;
+  P.set([T, T, T], 0.108); P.set([T, T, F], 0.012); P.set([F, T, T], 0.072); P.set([F, T, F], 0.008);
+  P.set([T, F, T], 0.016); P.set([T, F, F], 0.064); P.set([F, F, T], 0.144); P.set([F, F, F], 0.576);
+  const PC = enumerateJointAsk('Cavity', { Toothache: T }, P);
+  close(PC.get(true), 0.6);
+  close(PC.get(false), 0.4);
+  close(enumerateJoint(['Catch'], { Toothache: T, Cavity: T }, P), 0.12);
+  assert.deepEqual(eventValues({ A: 10, B: 9, C: 8 }, ['C', 'A']), [8, 10]);
+});
+
+test('BayesNet and BayesNode', () => {
+  const alarm = burglary.variableNode('Alarm');
+  assert.equal(alarm.p(true, { Burglary: true, Earthquake: true }), 0.95);
+  close(alarm.p(false, { Burglary: false, Earthquake: true }), 0.71);
+  assert.equal(new BayesNode('W', '', 0.75).p(false, {}), 0.25);
+  const net = new BayesNet([['Rain', '', 0.2], ['Sprinkler', 'Rain', { T: 0.01, F: 0.4 }],
+    ['WetGrass', 'Sprinkler Rain', { 'T,T': 0.99, 'T,F': 0.9, 'F,T': 0.8, 'F,F': 0.0 }]]);
+  assert.deepEqual(net.variableNode('Rain').children.map((n) => n.variable), ['Sprinkler', 'WetGrass']);
+  assert.throws(() => net.add(['Mud', 'Cloudy', { T: 0.5, F: 0.1 }]));
+  close(enumerationAsk('Rain', { WetGrass: true }, net).get(true), 0.16038 / 0.44838);
+});
+
+test('enumerationAsk and eliminationAsk agree with the book (Section 13.3)', () => {
+  for (const ask of [enumerationAsk, eliminationAsk]) {
+    const P = ask('Burglary', { JohnCalls: true, MaryCalls: true }, burglary);
+    assert.equal(P.showApprox(), 'false: 0.716, true: 0.284');
+    assert.equal(ask('Burglary', { JohnCalls: true }, burglary).showApprox(), 'false: 0.984, true: 0.0163');
+    close(ask('Cloudy', { Rain: true }, sprinkler).get(true), 0.8);
+  }
+});
+
+test('discrete networks, BIF reading and the insurance network', () => {
+  const net = new DiscreteBayesNet([
+    ['Rain', '', ['none', 'light', 'heavy'], { '': [0.6, 0.3, 0.1] }],
+    ['Traffic', 'Rain', ['low', 'high'], { none: [0.9, 0.1], light: [0.6, 0.4], heavy: [0.2, 0.8] }]]);
+  for (const ask of [enumerationAsk, eliminationAsk]) {
+    const q = ask('Rain', { Traffic: 'high' }, net);
+    close(q.get('none'), 0.06 / 0.26); close(q.get('light'), 0.12 / 0.26); close(q.get('heavy'), 0.08 / 0.26);
+  }
+  const bif = readBif(`network n { }
+    variable A { type discrete [ 2 ] { yes, no }; }
+    variable B { type discrete [ 3 ] { lo, mid, hi }; }
+    probability ( A ) { table 0.3, 0.7; }
+    probability ( B | A ) {
+      (yes) 0.2, 0.3, 0.5;
+      (no)  0.1, 0.1, 0.8;
+    }`);
+  assert.deepEqual(bif.variableValues('B'), ['lo', 'mid', 'hi']);
+  assert.deepEqual(bif.variableNode('B').parents, ['A']);
+  assert.equal(bif.variableNode('A').p('yes', {}), 0.3);
+  assert.equal(bif.variableNode('B').p('hi', { A: 'no' }), 0.8);
+  const ins = insurance();
+  assert.equal(ins.variables.length, 27);
+  assert.deepEqual(ins.variableValues('Age'), ['Adolescent', 'Adult', 'Senior']);
+  const age = eliminationAsk('Age', {}, ins);
+  closeAll([age.get('Adolescent'), age.get('Adult'), age.get('Senior')], [0.2, 0.6, 0.2], 1e-3);
+});
+
+test('hybrid Bayesian network nodes (Section 13.2.3)', () => {
+  close(gaussianProbability({ sigma: 0.5, b: 1, a: { h1: 0.5, h2: 1.5 } }, { h1: 0.6, h2: 0.3 }, 1), 0.2590351913317835);
+  const p = logisticProbability({ mu: 0.5, sigma: 0.5 }, { h1: 0.6, h2: 0.3 }, true);
+  close(p + logisticProbability({ mu: 0.5, sigma: 0.5 }, { h1: 0.6, h2: 0.3 }, false), 1);
+  const cost = new ContinuousBayesNode('Cost', 'Subsidy', 'Harvest',
+    { true: { a: { Harvest: -0.5 }, b: 5, sigma: 1 }, false: { a: { Harvest: -0.5 }, b: 10, sigma: 1 } }, 'c');
+  assert.deepEqual(cost.parents, ['Subsidy', 'Harvest']);
+  close(cost.continuousP(4, { Harvest: 2 }, { Subsidy: true }), 1 / Math.sqrt(2 * Math.PI));
+  assert.ok(cost.continuousP(4, { Harvest: 2 }, { Subsidy: false }) < 1e-5);
+  const buys = new ContinuousBayesNode('Buys', '', 'Cost', { '': { mu: 6, sigma: 1 } }, 'd');
+  close(buys.continuousP(true, { Cost: 6 }, {}), 0.5);
+  assert.ok(buys.continuousP(true, { Cost: 3 }, {}) > 0.9 && buys.continuousP(true, { Cost: 9 }, {}) < 0.1);
+});
+
+test('priorSample follows the joint distribution (Figure 13.16)', () => {
+  const rng = new RNG(42), n = 20000;
+  const samples = Array.from({ length: n }, () => priorSample(sprinkler, rng));
+  close(samples.filter((s) => s.Rain).length / n, 0.5, 0.02);
+  close(samples.filter((s) => s.Sprinkler).length / n, 0.3, 0.02);
+  assert.ok(consistentWith(samples[0], {}) && consistentWith(samples[0], samples[0]));
+  assert.ok(!consistentWith({ A: true }, { A: false }));
+});
+
+test('rejectionSampling, likelihoodWeighting and gibbsAsk approach the exact posterior', () => {
+  const exact = enumerationAsk('Rain', { Sprinkler: true }, sprinkler).get(true);
+  close(rejectionSampling('Rain', { Sprinkler: true }, sprinkler, 10000, new RNG(47)).get(true), exact, 0.05);
+  close(likelihoodWeighting('Rain', { Sprinkler: true }, sprinkler, 10000, new RNG(1017)).get(true), exact, 0.05);
+  close(likelihoodWeighting('Burglary', { JohnCalls: true, MaryCalls: true }, burglary, 20000, new RNG(3)).get(true),
+    0.284, 0.06);
+  close(gibbsAsk('Cloudy', { Rain: true }, sprinkler, 5000, new RNG(7)).get(true), 0.8, 0.05);
+});
+
+const umbrella = () => new HiddenMarkovModel([[0.7, 0.3], [0.3, 0.7]], [[0.9, 0.2], [0.1, 0.8]]);
+
+// P(X_k = rain | e_1:t) by summing over all the state sequences
+function bruteSmoothing(hmm, ev) {
+  const t = ev.length, sums = Array.from({ length: t + 1 }, () => [0, 0]);
+  for (let mask = 0; mask < 2 ** (t + 1); mask++) {
+    const x = Array.from({ length: t + 1 }, (_, k) => (mask >> k) & 1);
+    let p = hmm.prior[x[0]];
+    for (let k = 1; k <= t; k++) p *= hmm.transitionModel[x[k - 1]][x[k]] * hmm.sensorDist(ev[k - 1])[x[k]];
+    x.forEach((s, k) => { sums[k][s] += p; });
+  }
+  return sums.map(([a, b]) => a / (a + b));
+}
+
+test('forwardBackward smooths in time order (Figure 14.4)', () => {
+  const hmm = umbrella();
+  const sv = forwardBackward(hmm, [true, true, false, true, true]);
+  closeAll(sv.map((v) => v[0]), [0.6469, 0.8673, 0.8204, 0.3075, 0.8204, 0.8673]);
+  const ev = [true, true, false];
+  closeAll(forwardBackward(hmm, ev).map((v) => v[0]), bruteSmoothing(hmm, ev), 1e-9);
+});
+
+test('viterbi finds the most likely sequence (Figure 14.5)', () => {
+  let [path, probs] = viterbi(umbrella(), [true, true, false, true, true]);
+  assert.deepEqual(path, [true, true, false, true, true]);
+  closeAll(probs, [0.8182, 0.5155, 0.1237, 0.0334, 0.0210]);
+  [path, probs] = viterbi(umbrella(), [true, false, true, false, true]);
+  assert.deepEqual(path, [true, false, false, false, true]);
+  closeAll(probs, [0.8182, 0.1964, 0.0275, 0.0154, 0.0042]);
+});
+
+test('fixedLagSmoothing (Figure 14.6)', () => {
+  closeAll(fixedLagSmoothing(false, umbrella(), 2, [true, false, true, false, true], 4), [0.2259, 0.7741]);
+  assert.equal(fixedLagSmoothing(false, umbrella(), 5, [true, false, true, false, true], 4), null);
+  closeAll(fixedLagSmoothing(true, umbrella(), 1, [true, true, false, true, true], 4), [0.2839, 0.7161]);
+});
+
+test('particleFiltering resamples towards the likely state (Figure 14.17)', () => {
+  const s = particleFiltering(true, 2000, umbrella(), new RNG(5));
+  assert.equal(s.length, 2000);
+  assert.ok(s.every((x) => x === 'A' || x === 'B'));
+  // the posterior of rain after one umbrella is 0.818
+  close(s.filter((x) => x === 'A').length / 2000, 0.818, 0.05);
+});
+
+test('kalmanFilter (Section 14.4)', () => {
+  let kf = new KalmanFilter([[1]], [[1]], [[2]], [[1]]);
+  const [[mean, cov]] = kalmanFilter(kf, [0], [[1]], [2.5]);
+  close(mean[0], 1.875);
+  close(cov[0][0], 0.75);
+  kf = new KalmanFilter([[1, 1], [0, 1]], [[1, 0]], [[0.01, 0], [0, 0.01]], [[1]]);
+  const est = kalmanFilter(kf, [0, 0], [[1, 0], [0, 1]], [1, 2, 3, 4, 5]);
+  assert.equal(est.length, 5);
+  assert.ok(est[4][0][1] > 0);
+  kf = new KalmanFilter([[1]], [[1]], [[1]], [[1]]);
+  close(kalmanFilter(kf, [0], [[1]], Array(60).fill(0))[59][1][0][0], (Math.sqrt(5) - 1) / 2, 1e-6);
+});
+
+test('DynamicBayesNet unrolls and filters like the HMM (Section 14.5)', () => {
+  const dbn = new DynamicBayesNet([['Rain', '', 0.5]], [['Rain', 'Rain_prev', { T: 0.7, F: 0.3 }]],
+    [['Umbrella', 'Rain', { T: 0.9, F: 0.2 }]]);
+  assert.deepEqual(dbn.unroll(2).variables, ['Rain_0', 'Rain_1', 'Umbrella_1', 'Rain_2', 'Umbrella_2']);
+  close(dbn.filter([{ Umbrella: true }], 'Rain').get(true), 0.8182, 1e-4);
+  close(dbn.filter([{ Umbrella: true }, { Umbrella: true }], 'Rain').get(true), 0.8834, 1e-4);
+  const seq = [true, true, false, true, true], hmm = umbrella();
+  let fv = hmm.prior;
+  for (const e of seq) fv = forward(hmm, fv, e);
+  close(dbn.filter(seq.map((e) => ({ Umbrella: e })), 'Rain').get(true), fv[0]);
+});
+
+test('chapter 15 generative programs', () => {
+  const rng = new RNG(0);
+  const xs = Array.from({ length: 2001 }, () => om(3, 1, rng)).sort((a, b) => a - b);
+  assert.ok(xs[1000] > 500 && xs[1000] < 2000);
+  const [researchers, papers, citations] = generateCitationWorld(20, new RNG(1));
+  assert.ok(citations.length === 20 && papers.length > 0);
+  assert.ok(citations.every((c) => papers.includes(c.citedPaper) && researchers.includes(c.citedPaper.author)));
+  const [events, detections] = generateSeismicWorld([[0, 0], [45, 90]], 36000, 1 / 1800, 1 / 600, undefined, new RNG(2));
+  assert.ok(events.length > 0 && detections.length > 0);
+  assert.ok(detections.every((d) => d.event === null || d.onsetTime > d.event.time - 20));
+  assert.ok(detections.some((d) => d.event === null) && detections.some((d) => d.event !== null));
+  const [aircraft, blips] = generateRadarWorld(30, { rng: new RNG(3) });
+  assert.ok(aircraft.length > 0 && blips.every((b) => b.time >= 0 && b.time < 30));
+  for (const a of aircraft) {
+    const times = [...a.track.keys()].sort((x, y) => x - y);
+    assert.equal(times[0], a.entryTime);
+    times.forEach((t, i) => assert.equal(t, times[0] + i));
+  }
+  assert.ok(blips.some((b) => b.source === null) && blips.some((b) => b.source !== null));
+  const clean = render(['l'], 32, 128), ones = [...FONT.l].filter((c) => c === '1').length;
+  assert.equal(clean.flat().reduce((a, b) => a + b, 0), ones);
+  assert.equal(clean.slice(10, 15).flatMap((row) => row.slice(10, 13)).reduce((a, b) => a + b, 0), ones);
+  const [letters, image] = generateImage(new RNG(4));
+  assert.equal(image.length, 32);
+  assert.equal(image[0].length, 128);
+  const ref = render(letters, 32, 128);
+  const meanDiff = image.flat().reduce((s, x, i) => s + x - ref.flat()[i], 0) / (32 * 128);
+  assert.ok(Math.abs(meanDiff) < 0.05);
+  const [initial, transition] = letterBigramModel(['ab', 'ab']);
+  assert.deepEqual([...initial], [['a', 1]]);
+  assert.deepEqual([...transition.get('a')], [['b', 1]]);
+  const gen = generateMarkovLetters(20, initial, transition, new RNG(5));
+  assert.ok(gen.length > 0);
+  gen.forEach((c, i) => assert.equal(c, i % 2 ? 'b' : 'a'));
+});
+
+class OilNetwork extends DecisionNetwork {
+  constructor() {
+    super('drill', OilNetwork.oilGiven);
+    this.add(['Oil', '', 0.5]);
+    this.add(['Survey', '', 0.5]);
+  }
+
+  static oilGiven(variable, evidence) {
+    const p = evidence.includes(true) ? 1 : evidence.includes(false) ? 0 : 0.5;
+    return new ProbDist('Oil', new Map([[true, p], [false, 1 - p]]));
+  }
+
+  getUtility(action, oil) { return oil ? 10 : -10; }
+
+  getExpectedUtility(action, evidence) { return Math.max(super.getExpectedUtility(action, evidence), 0); }
+}
+
+test('DecisionNetwork expected utility (Section 16.5)', () => {
+  const net = new OilNetwork();
+  assert.equal(net.bestAction(), 'drill');
+  assert.equal(net.getExpectedUtility('drill', []), 0);
+  assert.equal(DecisionNetwork.prototype.getExpectedUtility.call(net, 'drill', [true]), 10);
+  assert.throws(() => new DecisionNetwork('drill', null).getUtility('drill', true));
+});
+
+test('InformationGatheringAgent requests information worth its cost (Figure 16.9)', () => {
+  let costs = { Oil: 4, Survey: 2 };
+  class Prospector extends InformationGatheringAgent {
+    integratePercept(percept) { return percept; }
+    cost(v) { return costs[v.variable]; }
+    request(v) { return `ask ${v.variable}`; }
+  }
+  const agent = new Prospector(new OilNetwork(), OilNetwork.oilGiven);
+  close(agent.vpi(agent.variables[0]), 5);
+  closeAll(agent.vpiCostRatio(agent.variables), [1.25, 2.5]);
+  assert.equal(agent.execute([]), 'ask Survey');
+  costs = { Oil: 8, Survey: 6 };
+  assert.equal(agent.execute([]), 'drill');
+  costs = { Oil: 1, Survey: 1 };
+  assert.equal(agent.execute([true]), 'drill');
+  assert.equal(agent.vpi(agent.variables[0]), 0);
+});

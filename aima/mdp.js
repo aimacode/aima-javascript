@@ -1,0 +1,354 @@
+// Markov decision processes (Chapter 17): MDPs, value and policy iteration, POMDPs.
+
+/** Seeded pseudo-random generator in [0, 1) (mulberry32). */
+export function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * A Markov decision process [Section 17.1]: an initial state, the actions,
+ * the terminal states, a transition model T(s, a) = [[p, s'], ...] given as
+ * transitions[s][a], a reward R(s) per state and a discount gamma.
+ */
+export class MDP {
+  constructor(init, actlist, terminals, transitions = null, reward = null, states = null, gamma = 0.9) {
+    if (!(gamma > 0 && gamma <= 1)) throw new Error('An MDP must have 0 < gamma <= 1');
+    this.states = new Set(states || MDP.statesFromTransitions(transitions));
+    this.init = init;
+    this.actlist = actlist instanceof Set ? [...actlist] : actlist;
+    this.terminals = new Set(terminals);
+    this.transitions = transitions || {};
+    this.gamma = gamma;
+    this.reward = reward || Object.fromEntries([...this.states].map((s) => [s, 0]));
+  }
+
+  /** The states mentioned in a transitions table, as sources or as results. */
+  static statesFromTransitions(transitions) {
+    const states = new Set(Object.keys(transitions || {}));
+    for (const acts of Object.values(transitions || {})) {
+      for (const outcomes of Object.values(acts)) for (const [, s1] of outcomes) states.add(s1);
+    }
+    return states;
+  }
+
+  /** The reward of a state. */
+  R(state) { return this.reward instanceof Map ? this.reward.get(state) : this.reward[state]; }
+
+  /** The list of [probability, next state] pairs for an action in a state. */
+  T(state, action) { return this.transitions[state][action]; }
+
+  /** The actions of a state: [null] in a terminal state. */
+  actions(state) {
+    if (this.terminals.has(state)) return [null];
+    return Array.isArray(this.actlist) ? this.actlist : this.actlist[state];
+  }
+}
+
+/** The four headings (east, north, west, south) as unit vectors. */
+export const EAST = [1, 0], NORTH = [0, 1], WEST = [-1, 0], SOUTH = [0, -1];
+export const orientations = [EAST, NORTH, WEST, SOUTH];
+const turnHeading = (h, inc) => orientations[(((orientations.indexOf(h) + inc) % 4) + 4) % 4];
+/** The heading 90 degrees to the right of h. */
+export const turnRight = (h) => turnHeading(h, -1);
+/** The heading 90 degrees to the left of h. */
+export const turnLeft = (h) => turnHeading(h, 1);
+
+/**
+ * A grid MDP as in Figure 17.1: grid is a list of rows of rewards, top row
+ * first, with null for an obstacle; a state is the string "x,y" with row 0 at the bottom.
+ */
+export class GridMDP extends MDP {
+  constructor(grid, terminals, init = [0, 0], gamma = 0.9) {
+    const rows = [...grid].reverse();
+    const reward = new Map(), states = [];
+    for (let x = 0; x < rows[0].length; x++) {
+      for (let y = 0; y < rows.length; y++) {
+        if (rows[y][x] !== null && rows[y][x] !== 0) { states.push(`${x},${y}`); reward.set(`${x},${y}`, rows[y][x]); }
+      }
+    }
+    super(`${init[0]},${init[1]}`, orientations, terminals.map(([x, y]) => `${x},${y}`), {}, reward, states, gamma);
+    this.rows = rows.length;
+    this.cols = rows[0].length;
+    this.grid = rows;
+    this.transitions = new Map();
+    for (const s of this.states) {
+      this.transitions.set(s, new Map(orientations.map((a) => [a, this.calculateT(s, a)])));
+    }
+  }
+
+  /** 0.8 of moving as intended and 0.1 each of veering right or left. */
+  calculateT(state, action) {
+    return [[0.8, this.go(state, action)], [0.1, this.go(state, turnRight(action))],
+      [0.1, this.go(state, turnLeft(action))]];
+  }
+
+  T(state, action) { return action ? this.transitions.get(state).get(action) : [[0, state]]; }
+
+  /** The state reached by moving from state in a direction (the same state at a wall). */
+  go(state, direction) {
+    const [x, y] = state.split(',').map(Number);
+    const s1 = `${x + direction[0]},${y + direction[1]}`;
+    return this.states.has(s1) ? s1 : state;
+  }
+
+  /** A grid (top row first) of the values of a Map from state to value. */
+  toGrid(mapping) {
+    const out = [];
+    for (let y = this.rows - 1; y >= 0; y--) {
+      const row = [];
+      for (let x = 0; x < this.cols; x++) row.push(mapping.has(`${x},${y}`) ? mapping.get(`${x},${y}`) : null);
+      out.push(row);
+    }
+    return out;
+  }
+
+  /** A grid of arrows ('>', '^', '<', 'v', '.' for no action) for a policy. */
+  toArrows(policy) {
+    const chars = (a) => (a === null ? '.' : { '1,0': '>', '0,1': '^', '-1,0': '<', '0,-1': 'v' }[a.join(',')]);
+    return this.toGrid(new Map([...policy].map(([s, a]) => [s, chars(a)])));
+  }
+}
+
+/** A grid of rewards in the format of GridMDP, with terminals and obstacles given as [x, y]. */
+export function genGrid(nRows = 3, nCols = 4, terminals = [[3, 2], [3, 1]], mainReward = -0.04,
+  terminalRewards = [1, -1], blockCoords = [[1, 1]]) {
+  const grid = Array.from({ length: nRows }, () => Array(nCols).fill(mainReward));
+  terminals.forEach(([x, y], i) => { grid[y][x] = terminalRewards[i]; });
+  for (const [x, y] of blockCoords) grid[y][x] = null;
+  return grid.reverse();
+}
+
+/** The 4x3 environment of Figure 17.1. */
+export const sequentialDecisionEnvironment = new GridMDP(
+  [[-0.04, -0.04, -0.04, +1], [-0.04, null, -0.04, -1], [-0.04, -0.04, -0.04, -0.04]], [[3, 2], [3, 1]]);
+
+/** The Q-value of action a in state s for the utilities U. */
+export function qValue(mdp, s, a, U) {
+  if (!a) return mdp.R(s);
+  let res = 0;
+  for (const [p, s1] of mdp.T(s, a)) res += p * (mdp.R(s) + mdp.gamma * U.get(s1));
+  return res;
+}
+
+/** Value iteration [Figure 17.6]: the utilities of the states as a Map. */
+export function valueIteration(mdp, epsilon = 0.001) {
+  let U1 = new Map([...mdp.states].map((s) => [s, 0]));
+  const gamma = mdp.gamma;
+  for (;;) {
+    const U = new Map(U1);
+    let delta = 0;
+    for (const s of mdp.states) {
+      let best = -Infinity;
+      for (const a of mdp.actions(s)) {
+        let sum = 0;
+        for (const [p, s1] of mdp.T(s, a)) sum += p * U.get(s1);
+        if (sum > best) best = sum;
+      }
+      U1.set(s, mdp.R(s) + gamma * best);
+      delta = Math.max(delta, Math.abs(U1.get(s) - U.get(s)));
+    }
+    if (delta <= (epsilon * (1 - gamma)) / gamma) return U;
+  }
+}
+
+/** The expected utility of doing a in state s according to U. */
+export function expectedUtility(a, s, U, mdp) {
+  let sum = 0;
+  for (const [p, s1] of mdp.T(s, a)) sum += p * U.get(s1);
+  return sum;
+}
+
+function bestAction(mdp, s, U) {
+  let best, bestU = -Infinity;
+  for (const a of mdp.actions(s)) {
+    const u = expectedUtility(a, s, U, mdp);
+    if (best === undefined || u > bestU) { best = a; bestU = u; }
+  }
+  return best;
+}
+
+/** The best policy for the utilities U [Equation 17.4], as a Map state -> action. */
+export function bestPolicy(mdp, U) {
+  return new Map([...mdp.states].map((s) => [s, bestAction(mdp, s, U)]));
+}
+
+/** Policy iteration [Figure 17.9]; rng chooses the initial random policy. */
+export function policyIteration(mdp, rng = Math.random) {
+  let U = new Map([...mdp.states].map((s) => [s, 0]));
+  const pi = new Map([...mdp.states].map((s) => {
+    const acts = mdp.actions(s);
+    return [s, acts[Math.floor(rng() * acts.length)]];
+  }));
+  for (;;) {
+    U = policyEvaluation(pi, U, mdp);
+    let unchanged = true;
+    for (const s of mdp.states) {
+      const a = bestAction(mdp, s, U);
+      if (a !== pi.get(s)) { pi.set(s, a); unchanged = false; }
+    }
+    if (unchanged) return pi;
+  }
+}
+
+/** Approximate policy evaluation by k sweeps of the simplified Bellman update [Section 17.2.2]. */
+export function policyEvaluation(pi, U, mdp, k = 20) {
+  for (let i = 0; i < k; i++) {
+    for (const s of mdp.states) {
+      let sum = 0;
+      for (const [p, s1] of mdp.T(s, pi.get(s))) sum += p * U.get(s1);
+      U.set(s, mdp.R(s) + mdp.gamma * sum);
+    }
+  }
+  return U;
+}
+
+/**
+ * A partially observable MDP [Section 17.4] with matrices indexed by the
+ * action number: transitions[a][s][s'], evidences[a][s][o] and rewards[a][s].
+ */
+export class POMDP {
+  constructor(actions, transitions, evidences, rewards, states, gamma = 0.95) {
+    if (!(gamma > 0 && gamma <= 1)) throw new Error('A POMDP must have 0 < gamma <= 1');
+    this.actions = actions;
+    this.tProb = transitions;
+    this.eProb = evidences;
+    this.rewards = rewards;
+    this.states = states;
+    this.gamma = gamma;
+  }
+
+  /**
+   * Keep the plans on the upper surface of the utility, sampling the beliefs
+   * (1 - x, x) at 101 points (two-state POMDPs); returns a Map action -> plans.
+   */
+  removeDominatedPlansFast(inputValues) {
+    const values = [...inputValues.values()].flat().sort((a, b) => b[0] - a[0]);
+    const best = [];
+    for (let i = 0; i <= 100; i++) {
+      const x = i / 100;
+      let maximum = (values[0][1] - values[0][0]) * x + values[0][0], tgt = values[0];
+      for (const value of values) {
+        const val = (value[1] - value[0]) * x + value[0];
+        if (val > maximum) { maximum = val; tgt = value; }
+      }
+      if (best.every((v) => tgt.some((t, k) => t !== v[k]))) best.push(tgt);
+    }
+    return this.generateMapping(best, inputValues);
+  }
+
+  /** Map each surviving plan back to the actions that generated it. */
+  generateMapping(best, inputValues) {
+    const mapping = new Map();
+    for (const value of best) {
+      for (const [action, plans] of inputValues) {
+        if (plans.some((v) => v.every((x, k) => x === value[k]))) {
+          if (!mapping.has(action)) mapping.set(action, []);
+          mapping.get(action).push(value);
+        }
+      }
+    }
+    return mapping;
+  }
+
+  /** MAX-DIFFERENCE of Figure 17.16 over the beliefs (1 - x, x) at 101 points. */
+  maxDifference(U1, U2) {
+    const utility = (U, b) => Math.max(...[...U.values()].flat().map((alpha) => alpha[0] * b[0] + alpha[1] * b[1]));
+    let m = -Infinity;
+    for (let i = 0; i <= 100; i++) {
+      const x = i === 100 ? 1 : i * 0.01;
+      m = Math.max(m, Math.abs(utility(U1, [1 - x, x]) - utility(U2, [1 - x, x])));
+    }
+    return m;
+  }
+}
+
+/**
+ * POMDP value iteration [Figure 17.16] for two-state, two-observation POMDPs:
+ * returns a Map action -> alpha vectors (conditional plans).
+ */
+export function pomdpValueIteration(pomdp, epsilon = 0.1) {
+  const n = pomdp.states.length;
+  let U = new Map([['', [Array(n).fill(0)]]]);
+  let count = 0;
+  for (;;) {
+    count += 1;
+    const prevU = U;
+    const values = [...U.values()].flat();
+    const U1 = new Map();
+    for (const action of pomdp.actions) {
+      const a = Number(action), T = pomdp.tProb[a], E = pomdp.eProb[a];
+      U1.set(action, []);
+      for (const i of values) {
+        for (const j of values) {
+          const u = [i, j]; // u[o][s]: the plan followed after observation o
+          const row = [];
+          for (let s = 0; s < n; s++) {
+            const r = [0, 0];
+            for (let o = 0; o < 2; o++) {
+              let sum = 0;
+              for (let s1 = 0; s1 < n; s1++) sum += T[s][s1] * (E[s1][o] * u[o][s1]);
+              r[o] = sum;
+            }
+            row.push(pomdp.gamma * (0 + r[0] * 1 + r[1] * 1) + pomdp.rewards[a][s]);
+          }
+          U1.get(action).push(row);
+        }
+      }
+    }
+    U = pomdp.removeDominatedPlansFast(U1);
+    if (count > 10 && pomdp.maxDifference(U, prevU) < (epsilon * (1 - pomdp.gamma)) / pomdp.gamma) return U;
+  }
+}
+
+/** POMDP filtering [Equation 17.17]: the belief after doing action and perceiving observation. */
+export function updateBelief(pomdp, belief, action, observation) {
+  const T = pomdp.tProb[Number(action)], E = pomdp.eProb[Number(action)], n = belief.length;
+  const predicted = [];
+  for (let s1 = 0; s1 < n; s1++) {
+    let sum = 0;
+    for (let s = 0; s < n; s++) sum += belief[s] * T[s][s1];
+    predicted.push(sum);
+  }
+  const updated = predicted.map((p, s1) => E[s1][observation] * p);
+  const total = updated.reduce((a, b) => a + b, 0);
+  return total ? updated.map((b) => b / total) : predicted;
+}
+
+/**
+ * Online POMDP decisions with a dynamic decision network [Section 17.5]:
+ * belief-state expectimax to the given depth; returns the best action.
+ */
+export function pomdpLookahead(pomdp, belief, depth) {
+  const utility = (b, d) => (d === 0 ? 0 : Math.max(...pomdp.actions.map((a) => q(b, a, d))));
+  const q = (b, action, d) => {
+    const a = Number(action), n = b.length, E = pomdp.eProb[a];
+    let reward = 0;
+    for (let s = 0; s < n; s++) reward += b[s] * pomdp.rewards[a][s];
+    const predicted = [];
+    for (let s1 = 0; s1 < n; s1++) {
+      let sum = 0;
+      for (let s = 0; s < n; s++) sum += b[s] * pomdp.tProb[a][s][s1];
+      predicted.push(sum);
+    }
+    let future = 0;
+    for (let o = 0; o < E[0].length; o++) {
+      let pO = 0;
+      for (let s1 = 0; s1 < n; s1++) pO += predicted[s1] * E[s1][o];
+      if (pO > 0) future += pO * utility(updateBelief(pomdp, b, action, o), d - 1);
+    }
+    return reward + pomdp.gamma * future;
+  };
+  let best, bestQ = -Infinity;
+  for (const a of pomdp.actions) {
+    const v = q(belief, a, depth);
+    if (best === undefined || v > bestQ) { best = a; bestQ = v; }
+  }
+  return best;
+}

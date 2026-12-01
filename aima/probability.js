@@ -1,0 +1,1023 @@
+// Probabilistic reasoning (Chapters 12-16): distributions, Bayesian networks,
+// temporal models, generative programs and decision networks.
+
+import { readFileSync } from 'node:fs';
+
+// ______________________________________________________________________________
+// Random numbers
+
+/**
+ * A seeded random generator (mulberry32) with the samplers used by the
+ * algorithms: random, uniform, integers, choice, normal, poisson, exponential, laplace.
+ */
+export class RNG {
+  constructor(seed = 1) { this.state = seed >>> 0; this.spare = null; }
+
+  /** A uniform number in [0, 1). */
+  random() {
+    this.state = (this.state + 0x6d2b79f5) >>> 0;
+    let t = this.state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  uniform(a = 0, b = 1) { return a + (b - a) * this.random(); }
+
+  /** A uniform integer in [lo, hi). */
+  integers(lo, hi) { return lo + Math.floor(this.random() * (hi - lo)); }
+
+  choice(xs) { return xs[Math.floor(this.random() * xs.length)]; }
+
+  /** A normal sample (Box-Muller). */
+  normal(mu = 0, sigma = 1) {
+    if (this.spare !== null) { const z = this.spare; this.spare = null; return mu + sigma * z; }
+    let u = 0;
+    while (u === 0) u = this.random();
+    const r = Math.sqrt(-2 * Math.log(u)), th = 2 * Math.PI * this.random();
+    this.spare = r * Math.sin(th);
+    return mu + sigma * r * Math.cos(th);
+  }
+
+  /** A Poisson sample (Knuth's method, by halves for a large mean). */
+  poisson(lam) {
+    if (lam > 30) return this.poisson(lam / 2) + this.poisson(lam / 2);
+    const L = Math.exp(-lam);
+    let k = 0, p = 1;
+    do { k += 1; p *= this.random(); } while (p > L);
+    return k - 1;
+  }
+
+  exponential(scale = 1) { return -scale * Math.log(1 - this.random()); }
+
+  laplace(loc = 0, scale = 1) {
+    const u = this.random() - 0.5;
+    return loc - scale * Math.sign(u) * Math.log(1 - 2 * Math.abs(u));
+  }
+
+  /** A sample of the multivariate normal N(mean, cov) (Cholesky factor). */
+  multivariateNormal(mean, cov) {
+    const n = mean.length, L = cholesky(cov), z = mean.map(() => this.normal());
+    return mean.map((m, i) => m + L[i].slice(0, i + 1).reduce((s, l, k) => s + l * z[k], 0));
+  }
+}
+
+function cholesky(A) {
+  const n = A.length, L = A.map(() => Array(n).fill(0));
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j <= i; j++) {
+      let s = A[i][j];
+      for (let k = 0; k < j; k++) s -= L[i][k] * L[j][k];
+      L[i][j] = i === j ? Math.sqrt(Math.max(s, 0)) : (L[j][j] ? s / L[j][j] : 0);
+    }
+  }
+  return L;
+}
+
+const defaultRng = new RNG(Date.now());
+const rand = (rng) => (rng ? rng.random() : defaultRng.random());
+const probability = (p, rng) => p > rand(rng);
+
+// ______________________________________________________________________________
+// [Figure 12.1] A decision-theoretic agent
+
+/**
+ * DT-AGENT [Figure 12.1]: the belief state is updated with the last action
+ * and the percept, then the action of highest expected utility is chosen.
+ */
+export function DTAgentProgram(beliefState) {
+  const program = (percept) => {
+    beliefState.observe(program.action, percept);
+    let best, bestU = -Infinity;
+    for (const a of beliefState.actions()) {
+      const u = beliefState.expectedOutcomeUtility(a);
+      if (best === undefined || u > bestU) { best = a; bestU = u; }
+    }
+    program.action = best;
+    return best;
+  };
+  program.action = null;
+  return program;
+}
+
+// ______________________________________________________________________________
+// Distributions
+
+const isClose = (a, b) => Math.abs(a - b) <= 1e-8 + 1e-5 * Math.abs(b);
+
+/**
+ * A discrete probability distribution over the values of one variable
+ * [Section 12.2]; freq (a Map or an object) is normalized when given.
+ */
+export class ProbDist {
+  constructor(varName = '?', freq = null) {
+    this.prob = new Map();
+    this.varName = varName;
+    this.values = [];
+    if (freq) {
+      for (const [v, p] of freq instanceof Map ? freq : Object.entries(freq)) this.set(v, p);
+      this.normalize();
+    }
+  }
+
+  get(val) { return this.prob.has(val) ? this.prob.get(val) : 0; }
+
+  set(val, p) {
+    if (!this.values.includes(val)) this.values.push(val);
+    this.prob.set(val, p);
+  }
+
+  /** Make the probabilities sum to 1. */
+  normalize() {
+    let total = 0;
+    for (const p of this.prob.values()) total += p;
+    if (!isClose(total, 1)) for (const [v, p] of this.prob) this.prob.set(v, p / total);
+    return this;
+  }
+
+  /** The probabilities rounded to 3 digits and sorted by value, e.g. 'false: 0.716, true: 0.284'. */
+  showApprox() {
+    return [...this.prob].map(([v, p]) => [String(v), p]).sort((a, b) => (a[0] < b[0] ? -1 : 1))
+      .map(([v, p]) => `${v}: ${Number(p.toPrecision(3))}`).join(', ');
+  }
+}
+
+/** The values of the variables in an event (an object) or the event itself when it is an array. */
+export function eventValues(event, variables) {
+  if (Array.isArray(event) && event.length === variables.length) return event;
+  return variables.map((v) => event[v]);
+}
+
+const key = (values) => values.map(String).join('\u0001');
+
+/** A joint distribution over several variables [Figure 12.3]. */
+export class JointProbDist extends ProbDist {
+  constructor(variables) {
+    super('joint');
+    this.variables = variables;
+    this.vals = new Map(variables.map((v) => [v, []]));
+  }
+
+  get(values) { const k = key(eventValues(values, this.variables)); return this.prob.has(k) ? this.prob.get(k) : 0; }
+
+  set(values, p) {
+    values = eventValues(values, this.variables);
+    this.prob.set(key(values), p);
+    this.variables.forEach((v, i) => { if (!this.vals.get(v).includes(values[i])) this.vals.get(v).push(values[i]); });
+  }
+
+  /** The values seen so far for a variable. */
+  valuesOf(v) { return this.vals.get(v); }
+}
+
+const extend = (e, v, val) => ({ ...e, [v]: val });
+
+/** ENUMERATE-JOINT-ASK [Section 12.3]: P(X | e) from a full joint distribution P. */
+export function enumerateJointAsk(X, e, P) {
+  if (X in e) throw new Error('Query variable must be distinct from evidence');
+  const Q = new ProbDist(X);
+  const Y = P.variables.filter((v) => v !== X && !(v in e));
+  for (const xi of P.valuesOf(X)) Q.set(xi, enumerateJoint(Y, extend(e, X, xi), P));
+  return Q.normalize();
+}
+
+/** The sum of the entries of P consistent with e, summing out the remaining variables. */
+export function enumerateJoint(variables, e, P) {
+  if (!variables.length) return P.get(e);
+  const [Y, ...rest] = variables;
+  return P.valuesOf(Y).reduce((s, y) => s + enumerateJoint(rest, extend(e, Y, y), P), 0);
+}
+
+// ______________________________________________________________________________
+// Bayesian networks
+
+const parseBool = (s) => s === true || s === 'true' || s === 'T';
+
+/**
+ * A node of a Boolean Bayesian network [Section 13.2]: P(X = true | parents).
+ * cpt is a number (no parents) or an object/Map from the parent values
+ * ('true', 'true,false', ...) to P(X = true).
+ */
+export class BayesNode {
+  constructor(X, parents, cpt) {
+    this.variable = X;
+    this.parents = typeof parents === 'string' ? parents.split(/\s+/).filter(Boolean) : parents;
+    this.cpt = new Map();
+    if (typeof cpt === 'number') cpt = { '': cpt };
+    for (const [k, p] of cpt instanceof Map ? cpt : Object.entries(cpt)) {
+      const vs = Array.isArray(k) ? k : typeof k === 'boolean' ? [k] : k === '' ? [] : String(k).split(',');
+      if (vs.length !== this.parents.length || !(p >= 0 && p <= 1)) throw new Error(`Bad CPT entry for ${X}`);
+      this.cpt.set(vs.map(parseBool).join(','), p);
+    }
+    this.children = [];
+  }
+
+  /** P(X = value | parents = their values in event). */
+  p(value, event) {
+    const ptrue = this.cpt.get(this.parents.map((v) => event[v]).join(','));
+    return value ? ptrue : 1 - ptrue;
+  }
+
+  /** A random value given the parents' values in event. */
+  sample(event, rng) { return probability(this.p(true, event), rng); }
+}
+
+/** A Bayesian network of Boolean nodes [Section 13.2]; nodes are given parents first. */
+export class BayesNet {
+  constructor(nodeSpecs = []) {
+    this.nodes = [];
+    this.variables = [];
+    for (const spec of nodeSpecs) this.add(spec);
+  }
+
+  /** Add a node [variable, parents, cpt] whose parents are already in the net. */
+  add(spec) {
+    const node = spec instanceof BayesNode || spec instanceof DiscreteBayesNode ? spec : this.makeNode(spec);
+    if (this.variables.includes(node.variable)) throw new Error(`Duplicate variable ${node.variable}`);
+    if (!node.parents.every((p) => this.variables.includes(p))) throw new Error(`Parents of ${node.variable} must come first`);
+    this.nodes.push(node);
+    this.variables.push(node.variable);
+    for (const p of node.parents) this.variableNode(p).children.push(node);
+  }
+
+  makeNode(spec) { return new BayesNode(...spec); }
+
+  variableNode(v) {
+    const node = this.nodes.find((n) => n.variable === v);
+    if (!node) throw new Error(`No such variable: ${v}`);
+    return node;
+  }
+
+  /** The domain of a variable. */
+  variableValues() { return [true, false]; }
+}
+
+/** A node of a discrete Bayesian network with any finite domain; cpt maps 'v1,v2' (parent values) to a list or an object. */
+export class DiscreteBayesNode {
+  constructor(X, parents, values, cpt) {
+    this.variable = X;
+    this.parents = typeof parents === 'string' ? parents.split(/\s+/).filter(Boolean) : parents;
+    this.values = [...values];
+    this.cpt = new Map();
+    for (const [k, dist] of cpt instanceof Map ? cpt : Object.entries(cpt)) {
+      const ks = Array.isArray(k) ? k.join(',') : String(k);
+      this.cpt.set(ks, Array.isArray(dist) ? Object.fromEntries(this.values.map((v, i) => [v, dist[i]])) : dist);
+    }
+    this.children = [];
+  }
+
+  p(value, event) { return this.cpt.get(this.parents.map((v) => event[v]).join(','))[value]; }
+
+  sample(event, rng) {
+    let u = rand(rng);
+    for (const v of this.values) { u -= this.p(v, event); if (u < 0) return v; }
+    return this.values[this.values.length - 1];
+  }
+}
+
+/** A Bayesian network of DiscreteBayesNodes (multi-valued variables). */
+export class DiscreteBayesNet extends BayesNet {
+  makeNode(spec) { return new DiscreteBayesNode(...spec); }
+
+  variableValues(v) { return this.variableNode(v).values; }
+}
+
+/** Parse a network in the Bayesian Interchange Format (BIF) into a DiscreteBayesNet. */
+export function readBif(text) {
+  const domains = new Map();
+  for (const [, name, vals] of text.matchAll(/variable\s+(\w+)\s*\{[^}]*?\{([^}]*)\}/g)) {
+    domains.set(name, vals.split(',').map((v) => v.trim()).filter(Boolean));
+  }
+  const specs = new Map();
+  for (const [, header, body] of text.matchAll(/probability\s*\(\s*([^)]*?)\s*\)\s*\{(.*?)\}/gs)) {
+    let v = header.trim(), parents = [];
+    if (header.includes('|')) {
+      const [a, b] = header.split('|');
+      v = a.trim();
+      parents = b.split(',').map((p) => p.trim()).filter(Boolean);
+    }
+    const cpt = new Map(), table = body.match(/table\s+([^;]+);/);
+    if (table) cpt.set('', table[1].split(',').map(Number));
+    else {
+      for (const [, k, probs] of body.matchAll(/\(([^)]*)\)\s*([^;]+);/g)) {
+        cpt.set(k.split(',').map((s) => s.trim()).filter(Boolean).join(','), probs.split(',').map(Number));
+      }
+    }
+    specs.set(v, [parents, domains.get(v), cpt]);
+  }
+  const net = new DiscreteBayesNet(), added = new Set();
+  const addNode = (name) => {
+    if (added.has(name)) return;
+    const [parents, values, cpt] = specs.get(name);
+    parents.forEach(addNode);
+    net.add(new DiscreteBayesNode(name, parents, values, cpt));
+    added.add(name);
+  };
+  for (const name of specs.keys()) addNode(name);
+  return net;
+}
+
+/** The car-insurance network of Binder et al. (1997), read from aima-data/insurance.bif. */
+export function insurance() {
+  return readBif(readFileSync(new URL('../aima-data/insurance.bif', import.meta.url), 'utf8'));
+}
+
+/** The burglary network of Figure 13.2. */
+export const burglary = new BayesNet([
+  ['Burglary', '', 0.001],
+  ['Earthquake', '', 0.002],
+  ['Alarm', 'Burglary Earthquake', { 'T,T': 0.95, 'T,F': 0.94, 'F,T': 0.29, 'F,F': 0.001 }],
+  ['JohnCalls', 'Alarm', { T: 0.90, F: 0.05 }],
+  ['MaryCalls', 'Alarm', { T: 0.70, F: 0.01 }],
+]);
+
+/** The sprinkler network of Figure 13.15(a). */
+export const sprinkler = new BayesNet([
+  ['Cloudy', '', 0.5],
+  ['Sprinkler', 'Cloudy', { T: 0.10, F: 0.50 }],
+  ['Rain', 'Cloudy', { T: 0.80, F: 0.20 }],
+  ['WetGrass', 'Sprinkler Rain', { 'T,T': 0.99, 'T,F': 0.90, 'F,T': 0.90, 'F,F': 0.00 }],
+]);
+
+// ______________________________________________________________________________
+// [Section 13.2.3] Hybrid Bayesian networks
+
+/** Density of a linear-Gaussian node: N(b + sum_k a_k h_k, sigma^2) at value. */
+export function gaussianProbability(param, event, value) {
+  let buff = 0;
+  for (const [k, v] of Object.entries(event)) buff += param.a[k] * v;
+  return (1 / (param.sigma * Math.sqrt(2 * Math.PI))) * Math.exp(-0.5 * ((value - buff - param.b) / param.sigma) ** 2);
+}
+
+/** A logistic (soft threshold) probability of a Boolean node with continuous parents. */
+export function logisticProbability(param, event, value) {
+  let buff = 1;
+  for (const v of Object.values(event)) buff *= (v - param.mu) / param.sigma;
+  const p = 1 - 1 / (1 + Math.exp((-4 / Math.sqrt(2 * Math.PI)) * buff));
+  return value ? p : 1 - p;
+}
+
+/**
+ * A node of a hybrid Bayesian network [Section 13.2.3]: type 'c' is a
+ * continuous linear-Gaussian node, 'd' a discrete node with continuous parents.
+ */
+export class ContinuousBayesNode {
+  constructor(name, dParents, cParents, parameters, type) {
+    this.parameters = parameters;
+    this.type = type;
+    this.dParents = dParents.split(/\s+/).filter(Boolean);
+    this.cParents = cParents.split(/\s+/).filter(Boolean);
+    this.parents = [...this.dParents, ...this.cParents];
+    this.variable = name;
+    this.children = [];
+  }
+
+  /** The density (or probability) of value given the continuous and discrete parent events. */
+  continuousP(value, cEvent, dEvent) {
+    const param = this.parameters[this.dParents.map((v) => dEvent[v]).join(',')];
+    return this.type === 'c' ? gaussianProbability(param, cEvent, value) : logisticProbability(param, cEvent, value);
+  }
+}
+
+// ______________________________________________________________________________
+// Exact inference
+
+/** ENUMERATION-ASK [Figure 13.11]: P(X | e) in the network bn. */
+export function enumerationAsk(X, e, bn) {
+  if (X in e) throw new Error('Query variable must be distinct from evidence');
+  const Q = new ProbDist(X);
+  for (const xi of bn.variableValues(X)) Q.set(xi, enumerateAll(bn.variables, extend(e, X, xi), bn));
+  return Q.normalize();
+}
+
+/** ENUMERATE-ALL of Figure 13.11. */
+export function enumerateAll(variables, e, bn) {
+  if (!variables.length) return 1.0;
+  const [Y, ...rest] = variables, node = bn.variableNode(Y);
+  if (Y in e) return node.p(e[Y], e) * enumerateAll(rest, e, bn);
+  return bn.variableValues(Y).reduce((s, y) => s + node.p(y, e) * enumerateAll(rest, extend(e, Y, y), bn), 0);
+}
+
+/** A factor over some variables of a joint distribution [Section 13.4.2]. */
+export class Factor {
+  constructor(variables, cpt) { this.variables = variables; this.cpt = cpt; }
+
+  /** The product of two factors over the union of their variables. */
+  pointwiseProduct(other, bn) {
+    const variables = [...new Set([...this.variables, ...other.variables])];
+    const cpt = new Map();
+    for (const e of allEvents(variables, bn, {})) cpt.set(key(eventValues(e, variables)), this.p(e) * other.p(e));
+    return new Factor(variables, cpt);
+  }
+
+  /** The factor obtained by summing out a variable. */
+  sumOut(v, bn) {
+    const variables = this.variables.filter((x) => x !== v);
+    const cpt = new Map();
+    for (const e of allEvents(variables, bn, {})) {
+      cpt.set(key(eventValues(e, variables)), bn.variableValues(v).reduce((s, val) => s + this.p(extend(e, v, val)), 0));
+    }
+    return new Factor(variables, cpt);
+  }
+
+  /** The distribution of a factor over one variable. */
+  normalize() {
+    if (this.variables.length !== 1) throw new Error('Factor must be down to one variable');
+    const d = new ProbDist(this.variables[0]);
+    for (const [k, p] of this.cpt) d.set(this.values ? this.values.get(k) : k, p);
+    return d.normalize();
+  }
+
+  p(e) { return this.cpt.get(key(eventValues(e, this.variables))); }
+}
+
+/** Every extension of e with values for the variables. */
+export function* allEvents(variables, bn, e) {
+  if (!variables.length) { yield e; return; }
+  const [X, ...rest] = variables;
+  for (const e1 of allEvents(rest, bn, e)) for (const x of bn.variableValues(X)) yield extend(e1, X, x);
+}
+
+/** The factor of a variable given the evidence e. */
+export function makeFactor(v, e, bn) {
+  const node = bn.variableNode(v);
+  const variables = [v, ...node.parents].filter((x) => !(x in e));
+  const cpt = new Map();
+  for (const e1 of allEvents(variables, bn, e)) cpt.set(key(eventValues(e1, variables)), node.p(e1[v], e1));
+  return new Factor(variables, cpt);
+}
+
+/** The product of a list of factors. */
+export function pointwiseProduct(factors, bn) {
+  return factors.reduce((f, g) => f.pointwiseProduct(g, bn));
+}
+
+/** Eliminate a variable from the factors that mention it. */
+export function sumOut(v, factors, bn) {
+  const result = [], varFactors = [];
+  for (const f of factors) (f.variables.includes(v) ? varFactors : result).push(f);
+  result.push(pointwiseProduct(varFactors, bn).sumOut(v, bn));
+  return result;
+}
+
+/** ELIMINATION-ASK [Figure 13.13]: P(X | e) by variable elimination. */
+export function eliminationAsk(X, e, bn) {
+  if (X in e) throw new Error('Query variable must be distinct from evidence');
+  let factors = [];
+  for (const v of [...bn.variables].reverse()) {
+    factors.push(makeFactor(v, e, bn));
+    if (v !== X && !(v in e)) factors = sumOut(v, factors, bn);
+  }
+  const f = pointwiseProduct(factors, bn);
+  // map the string keys back to the values of X
+  f.values = new Map(bn.variableValues(X).map((x) => [key([x]), x]));
+  return f.normalize();
+}
+
+// ______________________________________________________________________________
+// Approximate inference
+
+/** PRIOR-SAMPLE [Figure 13.16]: an event sampled from the joint distribution of bn. */
+export function priorSample(bn, rng) {
+  const event = {};
+  for (const node of bn.nodes) event[node.variable] = node.sample(event, rng);
+  return event;
+}
+
+/** Is event consistent with the evidence? */
+export function consistentWith(event, evidence) {
+  return Object.entries(event).every(([k, v]) => !(k in evidence) || evidence[k] === v);
+}
+
+/** REJECTION-SAMPLING [Figure 13.17]: P(X | e) estimated from N prior samples. */
+export function rejectionSampling(X, e, bn, N = 10000, rng) {
+  const counts = new Map(bn.variableValues(X).map((x) => [x, 0]));
+  for (let j = 0; j < N; j++) {
+    const sample = priorSample(bn, rng);
+    if (consistentWith(sample, e)) counts.set(sample[X], counts.get(sample[X]) + 1);
+  }
+  return new ProbDist(X, counts);
+}
+
+/** An event consistent with e and its weight, the likelihood of the evidence. */
+export function weightedSample(bn, e, rng) {
+  let w = 1;
+  const event = { ...e };
+  for (const node of bn.nodes) {
+    const Xi = node.variable;
+    if (Xi in e) w *= node.p(e[Xi], event);
+    else event[Xi] = node.sample(event, rng);
+  }
+  return [event, w];
+}
+
+/** LIKELIHOOD-WEIGHTING [Figure 13.18]: P(X | e) from N weighted samples. */
+export function likelihoodWeighting(X, e, bn, N = 10000, rng) {
+  const W = new Map(bn.variableValues(X).map((x) => [x, 0]));
+  for (let j = 0; j < N; j++) {
+    const [sample, weight] = weightedSample(bn, e, rng);
+    W.set(sample[X], W.get(sample[X]) + weight);
+  }
+  return new ProbDist(X, W);
+}
+
+/** A sample of a Boolean X given its Markov blanket in e [Equation 13.12]. */
+export function markovBlanketSample(X, e, bn, rng) {
+  const node = bn.variableNode(X), Q = new ProbDist(X);
+  for (const xi of bn.variableValues(X)) {
+    const ei = extend(e, X, xi);
+    Q.set(xi, node.p(xi, e) * node.children.reduce((s, Y) => s * Y.p(ei[Y.variable], ei), 1));
+  }
+  return probability(Q.normalize().get(true), rng);
+}
+
+/** GIBBS-ASK [Figure 13.19]: P(X | e) by Gibbs sampling over N sweeps. */
+export function gibbsAsk(X, e, bn, N = 1000, rng) {
+  if (X in e) throw new Error('Query variable must be distinct from evidence');
+  const counts = new Map(bn.variableValues(X).map((x) => [x, 0]));
+  const Z = bn.variables.filter((v) => !(v in e));
+  const state = { ...e };
+  for (const Zi of Z) { const vals = bn.variableValues(Zi); state[Zi] = vals[Math.floor(rand(rng) * vals.length)]; }
+  for (let j = 0; j < N; j++) {
+    for (const Zi of Z) {
+      state[Zi] = markovBlanketSample(Zi, state, bn, rng);
+      counts.set(state[X], counts.get(state[X]) + 1);
+    }
+  }
+  return new ProbDist(X, counts);
+}
+
+// ______________________________________________________________________________
+// Temporal models (Chapter 14)
+
+const normalize = (xs) => { const s = xs.reduce((a, b) => a + b, 0); return xs.map((x) => x / s); };
+const vectorAdd = (a, b) => a.map((x, i) => x + b[i]);
+const scalarVectorProduct = (k, v) => v.map((x) => k * x);
+const elementWiseProduct = (a, b) => a.map((x, i) => x * b[i]);
+
+/**
+ * A hidden Markov model with a Boolean state and evidence [Section 14.3]:
+ * the transition rows, the sensor rows (for evidence true and false) and the prior.
+ */
+export class HiddenMarkovModel {
+  constructor(transitionModel, sensorModel, prior = null) {
+    this.transitionModel = transitionModel;
+    this.sensorModel = sensorModel;
+    this.prior = prior || [0.5, 0.5];
+  }
+
+  sensorDist(ev) { return ev === true ? this.sensorModel[0] : this.sensorModel[1]; }
+}
+
+/** One filtering step [Equation 14.5]: the forward message after evidence ev. */
+export function forward(HMM, fv, ev) {
+  const prediction = vectorAdd(scalarVectorProduct(fv[0], HMM.transitionModel[0]),
+    scalarVectorProduct(fv[1], HMM.transitionModel[1]));
+  return normalize(elementWiseProduct(HMM.sensorDist(ev), prediction));
+}
+
+/** One backward step [Equation 14.9]: the backward message before evidence ev. */
+export function backward(HMM, b, ev) {
+  const prediction = elementWiseProduct(HMM.sensorDist(ev), b);
+  return normalize(vectorAdd(scalarVectorProduct(prediction[0], HMM.transitionModel[0]),
+    scalarVectorProduct(prediction[1], HMM.transitionModel[1])));
+}
+
+/**
+ * FORWARD-BACKWARD [Figure 14.4]: the smoothed distributions of the state at
+ * times 0, 1, ..., t given the evidence e_1, ..., e_t.
+ */
+export function forwardBackward(HMM, ev) {
+  const t = ev.length, e = [null, ...ev];
+  const fv = [HMM.prior], sv = Array(t + 1);
+  for (let i = 1; i <= t; i++) fv.push(forward(HMM, fv[i - 1], e[i]));
+  let b = [1.0, 1.0];
+  for (let i = t; i >= 0; i--) {
+    sv[i] = normalize(elementWiseProduct(fv[i], b));
+    if (i > 0) b = backward(HMM, b, e[i]);
+  }
+  return sv;
+}
+
+/**
+ * The Viterbi algorithm [Section 14.2.3]: the most likely state sequence
+ * (true = first state) and the probabilities of its prefixes.
+ */
+export function viterbi(HMM, ev) {
+  const t = ev.length, T = HMM.transitionModel;
+  const m = [forward(HMM, HMM.prior, ev[0])];
+  const back = [];
+  const argmax2 = (v) => (v[1] > v[0] ? 1 : 0);
+  for (let i = 1; i < t; i++) {
+    const a = elementWiseProduct(T[0], m[i - 1]), b = elementWiseProduct(T[1], m[i - 1]);
+    m.push(elementWiseProduct(HMM.sensorDist(ev[i]), [Math.max(...a), Math.max(...b)]));
+    back.push([argmax2(a), argmax2(b)]);
+  }
+  const probs = Array(t).fill(0), path = Array(t).fill(true);
+  let iMax = argmax2(m[t - 1]);
+  for (let i = t - 1; i >= 0; i--) {
+    probs[i] = m[i][iMax];
+    path[i] = iMax === 0;
+    if (i > 0) iMax = back[i - 1][iMax];
+  }
+  return [path, probs];
+}
+
+const matMul = (A, B) => A.map((row) => B[0].map((_, j) => row.reduce((s, a, k) => s + a * B[k][j], 0)));
+const matVec = (A, v) => A.map((row) => row.reduce((s, a, k) => s + a * v[k], 0));
+const identity = (n) => Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
+const diag = (v) => v.map((x, i) => v.map((_, j) => (i === j ? x : 0)));
+const transposeM = (A) => A[0].map((_, j) => A.map((row) => row[j]));
+const matAdd = (A, B) => A.map((row, i) => row.map((a, j) => a + B[i][j]));
+
+/**
+ * FIXED-LAG-SMOOTHING [Figure 14.6]: P(X_{t-d} | e_1:t) for the evidence
+ * ev = [e_1, ..., e_t]; null while t <= d.
+ */
+export function fixedLagSmoothing(et, HMM, d, ev, t) {
+  if (t <= d) return null;
+  let f = HMM.prior;
+  for (let i = 0; i < t - d; i++) f = forward(HMM, f, ev[i]);
+  let B = identity(f.length);
+  for (let i = t - d; i < t; i++) B = matMul(matMul(B, HMM.transitionModel), diag(HMM.sensorDist(ev[i])));
+  return normalize(elementWiseProduct(f, matVec(B, f.map(() => 1))));
+}
+
+/** N samples of seq drawn with replacement with the given weights. */
+export function weightedSampleWithReplacement(n, seq, weights, rng) {
+  const totals = [];
+  weights.reduce((s, w) => { totals.push(s + w); return s + w; }, 0);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const r = rand(rng) * totals[totals.length - 1];
+    let k = 0;
+    while (k < totals.length - 1 && totals[k] <= r) k++;
+    out.push(seq[k]);
+  }
+  return out;
+}
+
+/**
+ * PARTICLE-FILTERING [Figure 14.17] for a two-state HMM: N particles ('A'
+ * or 'B') propagated one step, weighted by the evidence e and resampled.
+ */
+export function particleFiltering(e, N, HMM, rng) {
+  let dist = [0.5, 0.5];
+  dist = vectorAdd(scalarVectorProduct(dist[0], HMM.transitionModel[0]), scalarVectorProduct(dist[1], HMM.transitionModel[1]));
+  const s = Array.from({ length: N }, () => (probability(dist[0], rng) ? 'A' : 'B'));
+  const w = s.map((x) => (x === 'A' ? HMM.sensorDist(e)[0] * dist[0] : HMM.sensorDist(e)[1] * dist[1]));
+  const total = w.reduce((a, b) => a + b, 0);
+  return weightedSampleWithReplacement(N, s, w.map((x) => Number((x / total).toFixed(4))), rng);
+}
+
+function inverse(A) {
+  const n = A.length, M = A.map((row, i) => [...row, ...identity(n)[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    [M[c], M[p]] = [M[p], M[c]];
+    const d = M[c][c];
+    for (let j = 0; j < 2 * n; j++) M[c][j] /= d;
+    for (let r = 0; r < n; r++) {
+      if (r !== c && M[r][c] !== 0) { const f = M[r][c]; for (let j = 0; j < 2 * n; j++) M[r][j] -= f * M[c][j]; }
+    }
+  }
+  return M.map((row) => row.slice(n));
+}
+
+/**
+ * A Kalman filter [Section 14.4] for x' = F x + noise(Sigma_x) and
+ * z = H x + noise(Sigma_z); means are arrays and covariances matrices.
+ */
+export class KalmanFilter {
+  constructor(transitionModel, sensorModel, transitionNoise, sensorNoise) {
+    this.F = transitionModel;
+    this.H = sensorModel;
+    this.SigmaX = transitionNoise;
+    this.SigmaZ = sensorNoise;
+  }
+
+  /** The time update: [F mean, F cov F^T + Sigma_x]. */
+  predict(mean, cov) {
+    return [matVec(this.F, mean), matAdd(matMul(matMul(this.F, cov), transposeM(this.F)), this.SigmaX)];
+  }
+
+  /** The measurement update with the Kalman gain of Equation 14.22. */
+  update(mean, cov, z) {
+    const HT = transposeM(this.H);
+    const K = matMul(matMul(cov, HT), inverse(matAdd(matMul(matMul(this.H, cov), HT), this.SigmaZ)));
+    const zv = Array.isArray(z) ? z : [z];
+    const innovation = zv.map((x, i) => x - matVec(this.H, mean)[i]);
+    const newMean = vectorAdd(mean, matVec(K, innovation));
+    const n = cov.length, KH = matMul(K, this.H);
+    const newCov = matMul(identity(n).map((row, i) => row.map((x, j) => x - KH[i][j])), cov);
+    return [newMean, newCov];
+  }
+
+  filter(mean, cov, z) { const [m, c] = this.predict(mean, cov); return this.update(m, c, z); }
+}
+
+/** Run the Kalman filter over the observations from N(mean0, cov0); returns [mean, cov] per step. */
+export function kalmanFilter(KF, mean0, cov0, observations) {
+  let mean = mean0, cov = cov0;
+  const estimates = [];
+  for (const z of observations) { [mean, cov] = KF.filter(mean, cov, z); estimates.push([mean, cov]); }
+  return estimates;
+}
+
+/**
+ * A dynamic Bayesian network [Section 14.5]: prior, transition and sensor
+ * specs [variable, parents, cpt]; a parent 'X_prev' is X at the previous slice.
+ */
+export class DynamicBayesNet {
+  constructor(prior, transition, sensors) {
+    this.prior = prior;
+    this.transition = transition;
+    this.sensors = sensors;
+    this.stateVariables = prior.map((s) => s[0]);
+    this.evidenceVariables = sensors.map((s) => s[0]);
+  }
+
+  static rename(parents, t, tPrev) {
+    const ps = typeof parents === 'string' ? parents.split(/\s+/).filter(Boolean) : parents;
+    return ps.map((p) => (p.endsWith('_prev') ? `${p.slice(0, -5)}_${tPrev}` : `${p}_${t}`));
+  }
+
+  /** The BayesNet over slices 0..steps (evidence at slices 1..steps). */
+  unroll(steps) {
+    const specs = this.prior.map(([v, parents, cpt]) => [`${v}_0`, DynamicBayesNet.rename(parents, 0, 0), cpt]);
+    for (let t = 1; t <= steps; t++) {
+      for (const [v, parents, cpt] of [...this.transition, ...this.sensors]) {
+        specs.push([`${v}_${t}`, DynamicBayesNet.rename(parents, t, t - 1), cpt]);
+      }
+    }
+    return new BayesNet(specs);
+  }
+
+  /** Filtering: the distribution of query at the last slice given one evidence object per step. */
+  filter(evidence, query, infer = eliminationAsk) {
+    const steps = evidence.length, e = {};
+    evidence.forEach((obs, i) => { for (const [v, val] of Object.entries(obs)) e[`${v}_${i + 1}`] = val; });
+    return infer(`${query}_${steps}`, e, this.unroll(steps));
+  }
+}
+
+// ______________________________________________________________________________
+// Chapter 15: generative programs of probabilistic programming
+
+/** The order-of-magnitude distribution OM(a, b) of Section 15.2. */
+export function om(a, b, rng) { return Math.round(10 ** rng.normal(a, b)); }
+
+const LOWER = 'abcdefghijklmnopqrstuvwxyz';
+const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const randomWord = (rng, lo, hi) => Array.from({ length: rng.integers(lo, hi) }, () => rng.choice(LOWER)).join('');
+
+/** NamePrior(): a capitalized name of 4 to 9 letters. */
+export function randomName(rng) { return capitalize(randomWord(rng, 4, 10)); }
+
+/** PaperTitlePrior(): 2 to 6 words of 3 to 8 letters. */
+export function randomTitle(rng) {
+  return capitalize(Array.from({ length: rng.integers(2, 7) }, () => randomWord(rng, 3, 9)).join(' '));
+}
+
+/** Replace each letter by a random one with probability pTypo. */
+export function noisyText(text, rng, pTypo = 0.02) {
+  return [...text].map((c) => (/[a-zA-Z]/.test(c) && rng.random() < pTypo ? rng.choice(LOWER) : c)).join('');
+}
+
+/**
+ * A world of the citation OUPM of Figure 15.5: researchers, their papers and
+ * nCitations citations, each a noisy text of the cited paper.
+ */
+export function generateCitationWorld(nCitations = 10, rng = new RNG(1)) {
+  const researchers = Array.from({ length: Math.max(1, om(3, 1, rng)) },
+    () => ({ name: randomName(rng), professor: rng.random() < 0.2 }));
+  const papers = [];
+  for (const r of researchers) {
+    const n = Math.max(0, r.professor ? om(1.5, 0.5, rng) : om(1, 0.5, rng));
+    for (let i = 0; i < n; i++) papers.push({ author: r, title: randomTitle(rng) });
+  }
+  const citations = [];
+  for (let i = 0; i < (papers.length ? nCitations : 0); i++) {
+    const p = papers[rng.integers(0, papers.length)];
+    citations.push({ citedPaper: p, text: noisyText(`${p.author.name}. ${p.title}.`, rng) });
+  }
+  return [researchers, papers, citations];
+}
+
+export const EARTH_RADIUS = 6371.0;
+export const P_WAVE_SPEED = 8.0;
+
+/** Great-circle distance in km between two [latitude, longitude] points in degrees. */
+export function greatCircleDistance([lat1, lon1], [lat2, lon2]) {
+  const r = Math.PI / 180;
+  const c = Math.sin(lat1 * r) * Math.sin(lat2 * r) + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.cos((lon1 - lon2) * r);
+  return EARTH_RADIUS * Math.acos(Math.min(1, Math.max(-1, c)));
+}
+
+/** A point uniformly distributed on the earth. */
+export function uniformEarth(rng) {
+  return [(Math.asin(rng.uniform(-1, 1)) * 180) / Math.PI, rng.uniform(-180, 180)];
+}
+
+/**
+ * A world of the simplified NET-VISA model of Figure 15.6 over T seconds:
+ * seismic events and the detections (true and noise) at the stations.
+ */
+export function generateSeismicWorld(stations, T = 3600.0, eventRate = 1 / 1800, noiseRate = 1 / 600,
+  spatialPrior = uniformEarth, rng = new RNG(2)) {
+  const events = [];
+  const nEvents = rng.poisson(T * eventRate);
+  for (let i = 0; i < nEvents; i++) {
+    const earthquake = rng.random() < 0.999;
+    events.push({ time: rng.uniform(0, T), earthquake,
+      location: earthquake ? spatialPrior(rng) : uniformEarth(rng),
+      depth: earthquake ? rng.uniform(0, 700) : 0.0, magnitude: rng.exponential(1 / Math.log(10)) });
+  }
+  const detections = [];
+  stations.forEach((site, s) => {
+    for (const e of events) {
+      const dist = greatCircleDistance(e.location, site);
+      const pDetect = 1 / (1 + Math.exp(-(2.0 * e.magnitude - 0.001 * e.depth - 0.0005 * dist)));
+      if (rng.random() < pDetect) {
+        detections.push({ station: s, event: e, onsetTime: e.time + dist / P_WAVE_SPEED + rng.laplace(0, 1),
+          amplitude: Math.exp(e.magnitude - dist / 5000 + rng.normal(0, 0.5)) });
+      }
+    }
+    const nNoise = rng.poisson(T * noiseRate);
+    for (let i = 0; i < nNoise; i++) {
+      detections.push({ station: s, event: null, onsetTime: rng.uniform(0, T), amplitude: Math.exp(rng.normal(-1, 0.5)) });
+    }
+  });
+  return [events, detections];
+}
+
+/**
+ * T steps of the radar-tracking OUPM of Figure 15.9: aircraft enter, move
+ * by a linear-Gaussian model, exit, and produce blips among false alarms.
+ */
+export function generateRadarWorld(T, { aircraftRate = 0.3, exitProb = 0.1, falseAlarmRate = 1.0,
+  F = [[1, 0, 1, 0], [0, 1, 0, 1], [0, 0, 1, 0], [0, 0, 0, 1]], sigmaX = diag([0.1, 0.1, 0.5, 0.5]),
+  H = [[1, 0, 0, 0], [0, 1, 0, 0]], sigmaZ = identity(2), region = [[0, 100], [0, 100]],
+  detectionProb = () => 0.9, rng = new RNG(3) } = {}) {
+  const [[x0, x1], [y0, y1]] = region;
+  const aircraft = [], blips = [];
+  let inFlight = [];
+  for (let t = 0; t < T; t++) {
+    for (const a of [...inFlight]) {
+      if (rng.random() < exitProb) inFlight = inFlight.filter((b) => b !== a);
+      else a.track.set(t, rng.multivariateNormal(matVec(F, a.track.get(t - 1)), sigmaX));
+    }
+    const n = rng.poisson(aircraftRate);
+    for (let i = 0; i < n; i++) {
+      const a = { entryTime: t, track: new Map([[t, [rng.uniform(x0, x1), rng.uniform(y0, y1), 0, 0]]]) };
+      aircraft.push(a);
+      inFlight.push(a);
+    }
+    for (const a of inFlight) {
+      if (rng.random() < detectionProb(a.track.get(t))) {
+        blips.push({ time: t, source: a, z: rng.multivariateNormal(matVec(H, a.track.get(t)), sigmaZ) });
+      }
+    }
+    const nFalse = rng.poisson(falseAlarmRate);
+    for (let i = 0; i < nFalse; i++) blips.push({ time: t, source: null, z: [rng.uniform(x0, x1), rng.uniform(y0, y1)] });
+  }
+  return [aircraft, blips];
+}
+
+/** A 3 x 5 pixel font of the lowercase letters, 15 bits per letter row by row. */
+export const FONT = Object.fromEntries([...LOWER].map((c, i) => [c, [
+  '010101111101101', '110101110101110', '011100100100011', '110101101101110', '111100110100111',
+  '111100110100100', '011100101101011', '101101111101101', '111010010010111', '001001001101010',
+  '101101110101101', '100100100100111', '101111111101101', '110101101101101', '010101101101010',
+  '110101110100100', '010101101011001', '110101110101101', '011100010001110', '111010010010010',
+  '101101101101111', '101101101101010', '101101111111101', '101101010101101', '101101010010010',
+  '111001010100111'][i]]));
+
+/** GENERATE-LETTERS of Figure 15.11: n ~ Poisson(lam) uniform letters. */
+export function generateLetters(lam, rng, alphabet = LOWER) {
+  return Array.from({ length: rng.poisson(lam) }, () => rng.choice(alphabet));
+}
+
+/** RENDER of Figure 15.11: a clean width x height image (rows x columns) of the letters. */
+export function render(letters, width, height, textTop = 10, textLeft = 10) {
+  const image = Array.from({ length: width }, () => Array(height).fill(0));
+  letters.forEach((letter, k) => {
+    const left = textLeft + 4 * k;
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 3; c++) {
+        if (textTop + r < width && left + c < height) image[textTop + r][left + c] = Number(FONT[letter][3 * r + c]);
+      }
+    }
+  });
+  return image;
+}
+
+/** RENDER-NOISY-IMAGE of Figure 15.11: Gaussian noise of variance in [0.1, 1] on the clean image. */
+export function renderNoisyImage(letters, width, height, rng) {
+  const sd = Math.sqrt(rng.uniform(0.1, 1));
+  return render(letters, width, height).map((row) => row.map((x) => rng.normal(x, sd)));
+}
+
+/** GENERATE-IMAGE of Figure 15.11: about 10 letters as a noisy 32 x 128 image; returns [letters, image]. */
+export function generateImage(rng = new RNG(4)) {
+  const letters = generateLetters(10, rng);
+  return [letters, renderNoisyImage(letters, 32, 128, rng)];
+}
+
+/** MARKOV-INITIAL and MARKOV-TRANSITION estimated from a list of words. */
+export function letterBigramModel(words) {
+  const ws = words.map((w) => w.toLowerCase()).filter((w) => /^[a-z]+$/.test(w));
+  const count = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+  const initial = new Map(), transition = new Map();
+  for (const w of ws) {
+    count(initial, w[0]);
+    for (let i = 0; i + 1 < w.length; i++) {
+      if (!transition.has(w[i])) transition.set(w[i], new Map());
+      count(transition.get(w[i]), w[i + 1]);
+    }
+  }
+  const norm = (m) => { const total = [...m.values()].reduce((a, b) => a + b, 0); return new Map([...m].map(([k, n]) => [k, n / total])); };
+  return [norm(initial), new Map([...transition].map(([a, m]) => [a, norm(m)]))];
+}
+
+/** GENERATE-MARKOV-LETTERS of Figure 15.15: n ~ Poisson(lam) letters from a bigram model. */
+export function generateMarkovLetters(lam, initial, transition, rng = new RNG(5)) {
+  const letters = [];
+  let probs = initial;
+  const n = rng.poisson(lam);
+  for (let i = 0; i < n; i++) {
+    let u = rng.random(), pick;
+    for (const [c, p] of probs) { pick = c; u -= p; if (u < 0) break; }
+    letters.push(pick);
+    probs = transition.get(pick) || initial;
+  }
+  return letters;
+}
+
+// ______________________________________________________________________________
+// Chapter 16: decision networks and information gathering
+
+/**
+ * A decision network [Section 16.5] wrapping a BayesNet: an action node and
+ * an inference method infer(variable, evidence, net); subclasses give getUtility.
+ */
+export class DecisionNetwork extends BayesNet {
+  constructor(action, infer) {
+    super();
+    this.action = action;
+    this.infer = infer;
+  }
+
+  bestAction() { return this.action; }
+
+  getUtility() { throw new Error('getUtility is not implemented'); }
+
+  /** The expected utility of an action given the evidence. */
+  getExpectedUtility(action, evidence) {
+    let u = 0;
+    for (const [item, p] of this.infer(action, evidence, this).prob) u += p * this.getUtility(action, item);
+    return u;
+  }
+}
+
+/**
+ * INFORMATION-GATHERING-AGENT [Figure 16.9]: it requests the observation of
+ * best value of information per cost while that value exceeds the cost.
+ * Subclasses give integratePercept, request and cost.
+ */
+export class InformationGatheringAgent {
+  constructor(decnet, infer, initialEvidence = []) {
+    this.decnet = decnet;
+    this.infer = infer;
+    this.observation = initialEvidence;
+    this.variables = decnet.nodes;
+  }
+
+  integratePercept() { throw new Error('integratePercept is not implemented'); }
+
+  request() { throw new Error('request is not implemented'); }
+
+  cost() { throw new Error('cost is not implemented'); }
+
+  execute(percept) {
+    this.observation = this.integratePercept(percept);
+    const ratios = this.vpiCostRatio(this.variables);
+    let j = 0;
+    ratios.forEach((r, i) => { if (r > ratios[j]) j = i; });
+    const variable = this.variables[j];
+    if (this.vpi(variable) > this.cost(variable)) return this.request(variable);
+    return this.decnet.bestAction();
+  }
+
+  vpiCostRatio(variables) { return variables.map((v) => this.vpi(v) / this.cost(v)); }
+
+  /** The value of perfect information of a variable [Equation 16.10]. */
+  vpi(variable) {
+    let vpi = 0;
+    for (const [item, p] of this.infer(variable, this.observation, this.decnet).prob) {
+      vpi += p * this.decnet.getExpectedUtility(variable, [...this.observation, item]);
+    }
+    return vpi - this.decnet.getExpectedUtility(variable, this.observation);
+  }
+}
