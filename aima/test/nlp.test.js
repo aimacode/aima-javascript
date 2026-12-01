@@ -118,6 +118,15 @@ test('HITS: hubs and authorities of a small web', () => {
   assert.ok(Math.abs(norm((p) => p.hub) - 1) < 1e-9 && Math.abs(norm((p) => p.authority) - 1) < 1e-9);
 });
 
+test('HITS edge cases: no relevant page, a single page without links', () => {
+  const index = new Map([['A', new Page('A')]]);
+  const content = new Map([['A', 'a lonely page']]);
+  assert.equal(HITS('wumpus', index, content).size, 0);
+  const pages = HITS('lonely', index, content);
+  assert.deepEqual([...pages.keys()], ['A']);
+  assert.deepEqual([pages.get('A').hub, pages.get('A').authority], [0, 0]);
+});
+
 test('Grammar: rules, lexicon and random sentences', () => {
   assert.deepEqual(Rules({ A: 'B C | D E', B: 'E | a | b c' }), { A: [['B', 'C'], ['D', 'E']], B: [['E'], ['a'], ['b', 'c']] });
   assert.deepEqual(Lexicon({ Article: 'the | a | an' }), { Article: ['the', 'a', 'an'] });
@@ -219,4 +228,78 @@ test('toCnfGrammar: Chomsky normal form keeps the sentences and their probabilit
   assert.ok(new Chart(g).parses('John likes Mary').length && !new Chart(g).parses('John Mary').length);
   assert.throws(() => toCnfGrammar(new ProbGrammar('loop', ProbRules({ S: 'A [1]', A: 'B [0.5] | x [0.5]', B: 'A [1]' }),
     ProbLexicon({ A: 'x [1]' }))));
+});
+
+test('n-gram and segmentation edge cases: no text, one word, unknown words', () => {
+  // nothing observed: every probability is 0, and no context has successors
+  for (const model of [new NgramWordModel(2, []), new NgramCharModel(2, []), new UnigramWordModel([])]) {
+    assert.equal(model.get('a'), 0);
+  }
+  // fewer words (or characters) than n give no n-grams
+  const short = new NgramWordModel(3, ['just', 'two']);
+  assert.equal(short.nObs, 0);
+  assert.equal(short.condProb.size, 0);
+  const chars = new NgramCharModel(3, ['a']); // ' a' is shorter than 3
+  assert.equal(chars.nObs, 0);
+  // a single word: its unigram has probability 1, an unseen one 0, an unseen context no successors
+  const one = new UnigramWordModel(['hello']);
+  assert.equal(one.get('hello'), 1);
+  assert.equal(one.get('world'), 0);
+  const pairs = new NgramWordModel(2, ['a', 'b']);
+  assert.equal(pairs.cond(['b']), undefined);
+  assert.equal(pairs.cond(['a']).get('b'), 1);
+  assert.equal(new NgramCharModel(2, ['ab']).cond(['z']), undefined);
+  // segmentation of a single known word, and of letters no word explains (probability 0, still covered)
+  const P = new UnigramWordModel(['it', 'is', 'it']);
+  assert.deepEqual(viterbiSegment('it', P), [['it'], 2 / 3]);
+  const [ws, p] = viterbiSegment('xyz', P);
+  assert.equal(ws.join(''), 'xyz');
+  assert.equal(p, 0);
+  assert.deepEqual(viterbiSegment('', P), [[], 1]);
+});
+
+test('IR and decoder edge cases: empty index, no results asked, empty and one-letter texts', () => {
+  const empty = new IRSystem();
+  assert.deepEqual(empty.query('anything'), []);
+  const ir = new IRSystem();
+  ir.indexDocument('Learning\nlearning from examples', 'a');
+  ir.indexDocument('Search\nsearch and learning', 'b');
+  assert.deepEqual(ir.query('learning', 0), []);
+  assert.equal(ir.query('learning').length, 2);
+  assert.deepEqual(ir.query('the of a'), []);
+  const training = 'the quick brown fox jumps over the lazy dog and the dog sleeps';
+  assert.equal(new ShiftDecoder(training).decode(''), '');
+  assert.equal(new PermutationDecoder(training).decode(''), '');
+  // a one-letter text maps to some single letter
+  assert.match(new PermutationDecoder(training).decode('q'), /^[a-z]$/);
+});
+
+test('grammar and parsing edge cases: unknown words and categories, no words, one word, no parse', () => {
+  assert.deepEqual(E0.rewritesFor('Zorp'), []);
+  assert.equal(E0.isa('zorp', 'Noun'), false);
+  assert.deepEqual(E_Prob_Chomsky.rewritesFor('Zorp'), []);
+  assert.equal(E_Prob_Chomsky.categories.get('zorp'), undefined);
+  // a word not in the lexicon has no category: no chart parse, no CYK entry
+  const chart = new Chart(E0);
+  assert.deepEqual(chart.parses(['the', 'zorp', 'smells']), []);
+  assert.deepEqual(chart.parses([]), []);
+  assert.equal(CYKParse(['zorp'], E_Prob_Chomsky).size, 0);
+  // one word gets only its categories, two articles span nothing
+  const single = CYKParse(['robot'], E_Prob_Chomsky);
+  assert.deepEqual([...single], [['Noun,0,1', 0.4]]);
+  const P = CYKParse(['the', 'the'], E_Prob_Chomsky);
+  assert.equal([...P.keys()].filter((k) => k.endsWith(',0,2')).length, 0);
+  // rules of probability 1: the only derivation has probability 1
+  const sure = new ProbGrammar('sure', ProbRules({ S: 'Verb [1]' }), ProbLexicon({ Verb: 'go [1]' }));
+  assert.deepEqual(sure.generateRandom('S', mulberry32(1)), ['go', 1]);
+  // parsing as search: no words are no sentence, one word that is a sentence is parsed
+  const tiny = new Grammar('tiny', Rules({ S: 'Verb' }), Lexicon({ Verb: 'go' }));
+  for (const parse of [astarSearchParsing, beamSearchParsing]) {
+    assert.equal(parse([], tiny), false);
+    assert.equal(parse(['go'], tiny), 'S');
+    assert.equal(parse(['stop'], tiny), false);
+  }
+  // a tree of one word, and no tree at all
+  assert.deepEqual(treeWords(parseTreebank('(NP it)')), ['it']);
+  assert.throws(() => parseTreebank(''), /a tree starts with/);
 });

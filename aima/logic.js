@@ -1995,7 +1995,17 @@ export function folResolution(clauses, query, equality = false, maxClauses = 500
       if (!seen.has(k) && !isTautology(f)) { seen.add(k); list.push(f); }
     }
   }
-  while (support.length) {
+  let restarted = false;
+  for (;;) {
+    if (!support.length) {
+      // the set of support is complete only when the other clauses are satisfiable: once it
+      // saturates, every clause joins the support, so that a contradiction among the clauses
+      // of the KB, which entails any query, is found too
+      if (restarted) return false;
+      restarted = true;
+      support.push(...usable.splice(0));
+      continue;
+    }
     support.sort((a, b) => disjuncts(a).length - disjuncts(b).length);
     const given = support.shift();
     const fresh = [];
@@ -2025,5 +2035,4 @@ export function folResolution(clauses, query, equality = false, maxClauses = 500
     }
     if (seen.size > maxClauses) return false;
   }
-  return false;
 }

@@ -7,7 +7,7 @@ import {
   differentValuesConstraint, NQueensCSP, queenConstraint, Sudoku, easy1, harder1, Zebra, NaryCSP,
   Constraint, allDiffConstraint, isConstraint, noHeuristic, satUp, ACSolver, ACSearchSolver, acSolver,
   acSearchSolver, cspCrossword, Crossword, crossword1, words1, Kakuro, kakuro1, kakuro2, twoTwoFour,
-  sendMoreMoney,
+  sendMoreMoney, partitionDomain,
 } from '../csp.js';
 
 const twoVars = (domains, constraints) => new CSP(null, domains, parseNeighbors('A: B; B: '), constraints);
@@ -346,4 +346,81 @@ test('edge cases: no variables, one variable, empty domains, step limits and uns
   assert.deepEqual(acSolver(new NaryCSP({ a: [1, 2, 3] }, [new Constraint(['a'], isConstraint(2))])), { a: 2 });
   assert.equal(acSolver(new NaryCSP({ a: [1, 2, 3] }, [new Constraint(['a'], isConstraint(4))])), null);
   assert.equal(acSearchSolver(new NaryCSP({ a: [] }, [new Constraint(['a'], isConstraint(4))])), null);
+});
+
+test('CSP edge cases: an empty domain, a single variable, domains already solved', () => {
+  const ne = (A, a, B, b) => a !== b;
+  for (const ac of [AC3, AC3b, AC4]) {
+    // an empty domain is an inconsistency even when no arc would ever revise it
+    assert.equal(ac(twoVars({ A: [], B: [1, 2] }, ne))[0], false);
+    assert.equal(ac(new CSP(null, { A: [] }, { A: [] }, ne))[0], false);
+    // a single variable without constraints keeps its domain
+    const single = new CSP(null, { A: [1, 2, 3] }, { A: [] }, ne);
+    assert.equal(ac(single)[0], true);
+    assert.deepEqual(single.currDomains.A, [1, 2, 3]);
+    // singleton domains that satisfy the constraints are already arc consistent
+    const solved = twoVars({ A: [1], B: [2] }, ne);
+    assert.equal(ac(solved)[0], true);
+    assert.deepEqual([solved.currDomains.A, solved.currDomains.B], [[1], [2]]);
+  }
+  for (const inference of [noInference, forwardChecking, mac]) {
+    assert.deepEqual(backtrackingSearch(new CSP(null, { A: [7] }, { A: [] }, ne), firstUnassignedVariable,
+      undefined, inference), { A: 7 });
+    assert.equal(backtrackingSearch(twoVars({ A: [], B: [1] }, ne), firstUnassignedVariable, undefined, inference), null);
+  }
+  // an already solved sudoku is its own solution, for backtracking and min-conflicts
+  const grid = '483921657967345821251876493548132976729564138136798245372689514814253769695417382';
+  const bt = backtrackingSearch(new Sudoku(grid), mrv, undefined, forwardChecking);
+  // min-conflicts finds no conflict in its first step (with 0 steps it returns failure)
+  const mc = minConflicts(new Sudoku(grid), 1, mulberry32(1));
+  for (const sol of [bt, mc]) assert.equal(Object.keys(sol).sort((a, b) => a - b).map((k) => sol[k]).join(''), grid);
+});
+
+test('CSP edge cases: puzzles with no solution', () => {
+  // two 1s in the first row of a sudoku
+  const twoOnes = '11' + '.'.repeat(79);
+  assert.equal(AC3(new Sudoku(twoOnes))[0], false);
+  assert.equal(backtrackingSearch(new Sudoku(twoOnes), mrv, undefined, forwardChecking), null);
+  // A + A = B with distinct digits A, B of 0 and 1 only: 0 + 0 = 0 and 1 + 1 = 2 both fail
+  const crypt = new NaryCSP({ A: [0, 1], B: [0, 1] },
+    [new Constraint(['A', 'B'], allDiffConstraint), new Constraint(['A', 'B'], (a, b) => a + a === b)]);
+  assert.equal(acSolver(crypt), null);
+  assert.equal(acSearchSolver(crypt), null);
+  // a crossword whose single across run has no word of its length
+  const noWord = new Crossword([['_', '_']], ['ant']);
+  assert.equal(acSolver(noWord), null);
+  // a one-cell row is not a run, so a single cell has no constraint and keeps every letter
+  const oneCell = new Crossword([['_']], ['a']);
+  assert.equal(oneCell.constraints.length, 0);
+  assert.equal(oneCell.domains[Crossword.cell(0, 0)].size, 26);
+  // a two-letter crossword with one word fits it
+  assert.deepEqual(acSolver(new Crossword([['_', '_']], ['go'])), { [Crossword.cell(0, 0)]: 'g', [Crossword.cell(0, 1)]: 'o' });
+  // kakuro: two cells of a run summing to 1 cannot be filled with digits from 1 to 9
+  assert.equal(acSolver(new Kakuro([['*', [1, ''], [1, '']], [['', 1], '_', '_']])), null);
+  // a single cell with different across and down sums has no digit
+  assert.equal(acSolver(new Kakuro([['*', [3, '']], [['', 4], '_']])), null);
+  // a single cell whose across and down sums agree has that digit
+  assert.deepEqual(acSolver(new Kakuro([['*', [5, '']], [['', 5], '_']])), { [Kakuro.cell(1, 1)]: 5 });
+});
+
+test('n-ary CSP edge cases: no variables, empty domains, single values and ties', () => {
+  const empty = new NaryCSP({}, []);
+  assert.deepEqual(acSolver(empty), {});
+  assert.deepEqual(acSearchSolver(empty), {});
+  const hole = new NaryCSP({ A: [], B: [1] }, [new Constraint(['A', 'B'], (a, b) => a !== b)]);
+  assert.equal(new ACSolver(hole).GAC()[0], false);
+  assert.equal(acSolver(hole), null);
+  assert.deepEqual(partitionDomain(new Set([5])), [new Set(), new Set([5])]);
+  assert.deepEqual(partitionDomain(new Set()), [new Set(), new Set()]);
+  assert.deepEqual(acSolver(new NaryCSP({ A: [4] }, [])), { A: 4 });
+  // satUp ties on constraints of the same arity keep the order of insertion
+  const c1 = new Constraint(['A', 'B'], (a, b) => a !== b), c2 = new Constraint(['B', 'C'], (a, b) => a !== b);
+  const order = satUp(new KeyedSet([['A', c1], ['B', c2]], ([v, c]) => `${v} ${c.id}`));
+  const popped = [order.pop(), order.pop()];
+  assert.deepEqual(popped.map(([v]) => v).sort(), ['A', 'B']);
+  // domJUp ties on arcs into domains of the same size
+  const csp = twoVars({ A: [1, 2], B: [1, 2] }, (A, a, B, b) => a !== b);
+  csp.supportPruning();
+  const arcs = domJUp(csp, new KeyedSet([['A', 'B'], ['B', 'A']]));
+  assert.equal(arcs.size, 2);
 });

@@ -114,12 +114,17 @@ test('bidirectionalBreadthFirstSearch meets in the middle with the fewest steps'
   assert.equal(bidirectionalBreadthFirstSearch(new GraphProblem('A', 'C', UndirectedGraph({ A: { B: 1 }, C: { D: 1 } }))), null);
 });
 
-test('bidirectionalSearch (MM) returns the optimal cost', () => {
-  assert.equal(bidirectionalSearch(romania()), 418);
-  assert.equal(bidirectionalSearch(new GraphProblem('Oradea', 'Eforie', romaniaMap)),
-    uniformCostSearch(new GraphProblem('Oradea', 'Eforie', romaniaMap)).pathCost);
-  assert.equal(bidirectionalSearch(eightPuzzle()), 12);
-  assert.equal(bidirectionalSearch(new EightPuzzle([1, 2, 3, 4, 5, 6, 0, 7, 8])), 2);
+test('bidirectionalSearch (MM) returns the goal node of an optimal path', () => {
+  const node = bidirectionalSearch(romania());
+  assert.deepEqual(node.pathStates(), ['Arad', ...optimal]);
+  assert.equal(node.pathCost, 418);
+  const p = new GraphProblem('Oradea', 'Eforie', romaniaMap);
+  const n = bidirectionalSearch(p);
+  assert.equal(n.pathStates()[0], 'Oradea');
+  assert.equal(n.state, 'Eforie');
+  assert.equal(n.pathCost, uniformCostSearch(p).pathCost);
+  assert.equal(bidirectionalSearch(eightPuzzle()).pathCost, 12);
+  assert.deepEqual(bidirectionalSearch(new EightPuzzle([1, 2, 3, 4, 5, 6, 0, 7, 8])).solution(), ['RIGHT', 'RIGHT']);
 });
 
 test('greedyBestFirstGraphSearch goes through Fagaras', () => {
@@ -357,13 +362,12 @@ test('search edge cases: the start is already a goal', () => {
   for (const search of [breadthFirstTreeSearch, depthFirstTreeSearch, breadthFirstGraphSearch, depthFirstGraphSearch,
     uniformCostSearch, uniformCostTreeSearch, iterativeDeepeningSearch, bidirectionalBreadthFirstSearch, astarSearch,
     astarTreeSearch, iterativeDeepeningAstarSearch, recursiveBestFirstSearch, (p) => smaStarSearch(p, 3),
-    (p) => depthLimitedSearch(p, 0), (p) => greedyBestFirstGraphSearch(p, (n) => p.h(n))]) {
+    (p) => depthLimitedSearch(p, 0), (p) => greedyBestFirstGraphSearch(p, (n) => p.h(n)), bidirectionalSearch]) {
     const node = search(solved());
     assert.equal(node.state, 'Arad');
     assert.equal(node.depth, 0);
     assert.equal(node.pathCost, 0);
   }
-  assert.equal(bidirectionalSearch(solved()), 0);
   const goal = [1, 2, 3, 4, 5, 6, 7, 8, 0];
   assert.ok(new EightPuzzle(goal).checkSolvability(goal));
   assert.equal(new EightPuzzle(goal).h(new Node(goal)), 0);
@@ -376,10 +380,10 @@ test('search edge cases: the start is already a goal', () => {
 test('search edge cases: no solution and depth limit 0', () => {
   for (const search of [breadthFirstTreeSearch, depthFirstTreeSearch, breadthFirstGraphSearch, depthFirstGraphSearch,
     uniformCostSearch, iterativeDeepeningSearch, astarSearch, iterativeDeepeningAstarSearch, recursiveBestFirstSearch,
-    (p) => smaStarSearch(p, 10), (p) => depthLimitedSearch(p, 5)]) {
+    (p) => smaStarSearch(p, 10), (p) => depthLimitedSearch(p, 5), bidirectionalSearch,
+    bidirectionalBreadthFirstSearch]) {
     assert.equal(search(deadEnd()), null);
   }
-  assert.equal(bidirectionalSearch(deadEnd()), Infinity);
   assert.equal(depthLimitedSearch(romania(), 0), 'cutoff');
   assert.equal(depthLimitedSearch(deadEnd(), 1), 'cutoff');
   assert.equal(depthLimitedSearch(deadEnd(), 2), null);
@@ -440,4 +444,65 @@ test('PolygonNavigationProblem and PolygonNavigationAgentProgram (exercises 3.9 
   const view = square.coordinates.filter((v) => problem.visible([0, 5], v)).map(([x, y]) => [x, y - 5]);
   assert.deepEqual(free.program(view), [0, 0]);
   assert.deepEqual(free.state, [0, 5]);
+});
+
+test('local search edge cases: a start at the peak, plateaus, one cell, no restarts, empty grids', () => {
+  const peak = () => new PeakFindingProblem([0, 3], [[0, 5, 10, 20], [-3, 7, 11, 5]]);
+  const plateau = () => new PeakFindingProblem([1, 1], [[4, 4, 4], [4, 4, 4], [4, 4, 4]], directions8);
+  const cell = () => new PeakFindingProblem([0, 0], [[7]]);
+  for (const local of [hillClimbing, stochasticHillClimbing, firstChoiceHillClimbing,
+    (p) => simulatedAnnealing(p, () => 0)]) {
+    assert.deepEqual(local(peak()), [0, 3]);
+    // no neighbor is strictly higher on a plateau, so the climb stops at the start (at
+    // temperature 0 simulated annealing returns the start at once)
+    assert.deepEqual(local(plateau()), [1, 1]);
+    assert.deepEqual(local(cell()), [0, 0]);
+  }
+  // simulated annealing from a cell without neighbors returns it at any temperature
+  assert.deepEqual(simulatedAnnealing(cell(), () => 100), [0, 0]);
+  assert.deepEqual(randomRestartHillClimbing(peak(), () => [0, 3], 3), [0, 3]);
+  assert.equal(randomRestartHillClimbing(peak(), () => [0, 0], 0), null);
+  assert.throws(() => new PeakFindingProblem([0, 0], []), /grid is empty/);
+  assert.throws(() => new PeakFindingProblem([0, 0], [[]]), /grid is empty/);
+});
+
+test('genetic algorithm edge cases: a fit initial population, one individual, no generations', () => {
+  seed(31);
+  const fitness = (x) => x.reduce((a, b) => a + b, 0);
+  // the individual is chosen twice, recombined with itself and never mutated
+  assert.deepEqual(geneticAlgorithm([[1, 0, 1]], fitness, [0, 1], null, 5, 0), [1, 0, 1]);
+  // no generation: the fittest individual of the initial population
+  assert.deepEqual(geneticAlgorithm([[0, 0], [1, 1], [1, 0]], fitness, [0, 1], null, 0), [1, 1]);
+  // a population that is all fit already stays fit: the first generation reaches the threshold
+  assert.deepEqual(geneticAlgorithm([[1, 1], [1, 1]], fitness, [0, 1], 2, 10, 0), [1, 1]);
+});
+
+test('search agents edge cases: no solution for the problem-solving, greedy and online agents', () => {
+  assert.equal(greedyBestFirstGraphSearch(deadEnd(), (n) => deadEnd().h(n)), null);
+  class Stuck extends SimpleProblemSolvingAgentProgram {
+    updateState(state, percept) { return percept; }
+    formulateGoal() { return 'C'; }
+    formulateProblem() { return deadEnd(); }
+    search(problem) { this.searches = (this.searches ?? 0) + 1; return breadthFirstGraphSearch(problem)?.solution() ?? null; }
+  }
+  const agent = new Stuck();
+  assert.equal(agent.program('A'), null);
+  assert.equal(agent.program('A'), null);
+  assert.equal(agent.searches, 2);
+  // the online agent explores every state of a space without the goal, then stops
+  const missing = new OnlineSearchProblem('State_1', 'State_9', oneDimStateSpace);
+  const dfs = new OnlineDFSAgent(missing);
+  let state = 'State_1', steps = 0;
+  const visited = new Set([state]);
+  for (let a = dfs.program(state); a !== null && steps < 100; a = dfs.program(state), steps++) {
+    state = missing.output(state, a);
+    visited.add(state);
+  }
+  assert.ok(steps < 100);
+  assert.equal(visited.size, 6);
+  // the erratic vacuum world: sucking on a clean square may deposit dirt (Figure 4.9)
+  const erratic = new GraphProblemStochastic('State_4', ['State_7'], vacuumWorld);
+  assert.deepEqual(erratic.result('State_4', 'Suck'), ['State_4', 'State_2']);
+  assert.deepEqual(erratic.result('State_5', 'Suck'), ['State_5', 'State_1']);
+  assert.deepEqual(erratic.result('State_1', 'Suck'), ['State_7', 'State_5']);
 });

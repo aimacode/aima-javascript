@@ -170,7 +170,7 @@ export class DataSet {
     if (typeof examples === 'string') this.examples = parseCsv(examples);
     else if (examples === undefined) this.examples = parseCsv(openData(name + '.csv'));
     else this.examples = examples;
-    this.attrs = attrs ?? this.examples[0].map((_, i) => i);
+    this.attrs = attrs ?? (this.examples.length ? this.examples[0].map((_, i) => i) : []);
     if (typeof attrNames === 'string') this.attrNames = attrNames.split(/\s+/);
     else this.attrNames = attrNames ?? this.attrs;
     this.setProblem(target, inputs, exclude);
@@ -210,7 +210,7 @@ export class DataSet {
 
   /** Recompute the distinct values of each attribute, in order of appearance. */
   updateValues() {
-    this.values = this.examples[0].map((_, i) => [...new Set(this.examples.map((e) => e[i]))]);
+    this.values = this.attrs.map((_, i) => [...new Set(this.examples.map((e) => e[i]))]);
   }
 
   /** A copy of the example with the non-input attributes replaced by null. */
@@ -450,7 +450,8 @@ export function DecisionTreeLearner(dataset) {
 /**
  * [Figure 19.11] Decision-list learning: repeatedly find the smallest conjunctive test that
  * selects a non-empty set of the remaining examples all with one outcome. The predictor
- * returned has the list in its decisionList property.
+ * returned has the list in its decisionList property; as in the figure, the result is
+ * failure (null) when no test of at most maxTestSize literals selects such a set.
  */
 export function DecisionListLearner(dataset, maxTestSize) {
   const attrs = dataset.inputs, target = dataset.target;
@@ -476,14 +477,17 @@ export function DecisionListLearner(dataset, maxTestSize) {
   function decisionListLearning(examples) {
     if (examples.length === 0) return [[[], null]];
     const [test, outcome, matched] = findExamples(examples);
-    if (test === null) throw new Error('DecisionListLearner: the examples are not separable');
-    return [[test, outcome], ...decisionListLearning(examples.filter((e) => !matched.includes(e)))];
+    if (test === null) return null;
+    const rest = decisionListLearning(examples.filter((e) => !matched.includes(e)));
+    return rest && [[test, outcome], ...rest];
   }
 
+  const decisionList = decisionListLearning([...dataset.examples]);
+  if (decisionList === null) return null;
   const predict = (example) => {
     for (const [test, outcome] of predict.decisionList) if (passes(example, test)) return outcome;
   };
-  predict.decisionList = decisionListLearning([...dataset.examples]);
+  predict.decisionList = decisionList;
   return predict;
 }
 
@@ -756,11 +760,15 @@ export class SVR {
       this.b -= ap[n] > an[n] ? this.epsilon : -this.epsilon;
     }
     this.b /= sv.length;
+    // every example inside the tube (e.g., a single one): no support vector fixes b, which
+    // is any value keeping the constant function within epsilon of every y; take the middle
+    if (!sv.length) this.b = (Math.max(...y) - this.epsilon + Math.min(...y) + this.epsilon) / 2;
     return this;
   }
 
   predict(X) {
     if (this.w) return X.map((x) => dotProduct(x, this.w) + this.b);
+    if (!this.sv.length) return X.map(() => this.b);
     const K = this.kernel(this.sv, X);
     return X.map((_, c) => this.coef.reduce((s, a, i) => s + a * K[i][c], 0) + this.b);
   }
@@ -1212,10 +1220,10 @@ export class CountingProbDist {
     }
   }
 
-  /** The estimated probability of o. */
+  /** The estimated probability of o (0 when nothing has been observed, rather than 0 / 0). */
   get(o) {
     this.smoothFor(o);
-    return this.dictionary.get(CountingProbDist.key(o)) / this.nObs;
+    return this.nObs ? this.dictionary.get(CountingProbDist.key(o)) / this.nObs : 0;
   }
 
   /** The count of o (0 if never seen). */
@@ -1262,14 +1270,20 @@ export function NaiveBayesDiscrete(dataset) {
     (p, attr) => p * attrDists.get(`${tv}\u0000${attr}`).get(example[attr]), targetDist.get(tv)));
 }
 
-/** Naive Bayes with Gaussian inputs: the mean and deviation of each input given the target value. */
+/** Naive Bayes with Gaussian inputs: the mean and deviation of each input given the target value.
+ * The densities are summed as logarithms, and a deviation that one example (NaN) or equal values
+ * (0) leave undefined is raised to 1e-9, so that the nearest mean still decides. */
 export function NaiveBayesContinuous(dataset) {
   const { means, deviations } = dataset.findMeansAndDeviations();
   const targetVals = dataset.values[dataset.target];
   const targetDist = new CountingProbDist(targetVals);
   for (const e of dataset.examples) targetDist.add(e[dataset.target]);
+  const logDensity = (mu, sigma, x) => {
+    const s = sigma > 1e-9 ? sigma : 1e-9;
+    return -0.5 * ((x - mu) / s) ** 2 - Math.log(Math.sqrt(2 * Math.PI) * s);
+  };
   return (example) => argmax(targetVals, (tv) => dataset.inputs.reduce(
-    (p, attr) => p * gaussian(means[tv][attr], deviations[tv][attr], example[attr]), targetDist.get(tv)));
+    (l, attr) => l + logDensity(means[tv][attr], deviations[tv][attr], example[attr]), Math.log(targetDist.get(tv))));
 }
 
 function invert(M) {
@@ -1375,6 +1389,7 @@ export class HiddenMarkovModel {
 
 /** The log likelihood of a boolean observation sequence under the HMM (scaled forward pass). */
 export function sequenceLogLikelihood(hmm, observations) {
+  if (!observations.length) return 0; // the empty sequence has probability 1
   const A = hmm.transitionModel, n = hmm.prior.length;
   const b = (e) => (e ? hmm.sensorModel[0] : hmm.sensorModel[1]);
   let alpha = hmm.prior.map((p, i) => p * b(observations[0])[i]);
@@ -1397,7 +1412,8 @@ export function baumWelch(hmm, observations, iterations = 100) {
   let prior = [...hmm.prior];
   let sensor = hmm.sensorModel.map((r) => [...r]);
   const obs = [...observations], n = prior.length, T = obs.length;
-  for (let it = 0; it < iterations; it++) {
+  // without observations there is nothing to re-estimate
+  for (let it = 0; it < iterations && T > 0; it++) {
     const B = obs.map((e) => (e ? sensor[0] : sensor[1]));
     const alpha = [], c = [];
     for (let t = 0; t < T; t++) {
@@ -1420,7 +1436,8 @@ export function baumWelch(hmm, observations, iterations = 100) {
       xi.push(m.map((row) => row.map((x) => x / z)));
     }
     prior = gamma[0];
-    A = Array.from({ length: n }, (_, i) => {
+    // a single observation shows no transition: the transition model is kept
+    if (T > 1) A = Array.from({ length: n }, (_, i) => {
       const den = gamma.slice(0, -1).reduce((s, g) => s + g[i], 0);
       return Array.from({ length: n }, (_, j) => xi.reduce((s, x) => s + x[i][j], 0) / den);
     });

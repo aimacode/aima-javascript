@@ -7,7 +7,7 @@ import {
   likelihoodWeighting, gibbsAsk, HiddenMarkovModel, forward, forwardBackward, viterbi, fixedLagSmoothing,
   particleFiltering, KalmanFilter, kalmanFilter, DynamicBayesNet, om, generateCitationWorld, generateSeismicWorld,
   generateRadarWorld, FONT, render, generateImage, letterBigramModel, generateMarkovLetters, DecisionNetwork,
-  InformationGatheringAgent,
+  InformationGatheringAgent, generateLetters, uniformEarth,
 } from '../probability.js';
 import { hmmSample, hmmMixture, mazeHmm } from '../probability.js';
 import { ProbabilisticWumpusAgent } from '../probability.js';
@@ -147,9 +147,9 @@ function bruteSmoothing(hmm, ev) {
 test('forwardBackward smooths in time order (Figure 14.4)', () => {
   const hmm = umbrella();
   const sv = forwardBackward(hmm, [true, true, false, true, true]);
-  closeAll(sv.map((v) => v[0]), [0.6469, 0.8673, 0.8204, 0.3075, 0.8204, 0.8673]);
+  closeAll(sv.map((v) => v[0]), [0.8673, 0.8204, 0.3075, 0.8204, 0.8673]);
   const ev = [true, true, false];
-  closeAll(forwardBackward(hmm, ev).map((v) => v[0]), bruteSmoothing(hmm, ev), 1e-9);
+  closeAll(forwardBackward(hmm, ev).map((v) => v[0]), bruteSmoothing(hmm, ev).slice(1), 1e-9);
 });
 
 test('viterbi finds the most likely sequence (Figure 14.5)', () => {
@@ -277,15 +277,40 @@ test('InformationGatheringAgent requests information worth its cost (Figure 16.9
   costs = { Oil: 1, Survey: 1 };
   assert.equal(agent.execute([true]), 'drill');
   assert.equal(agent.vpi(agent.variables[0]), 0);
+  // equal ratios pick the first variable, whose value of information, equal to its cost, is
+  // not worth it: the agent acts
+  costs = { Oil: 5, Survey: 5 };
+  assert.equal(agent.execute([]), 'drill');
+  // nothing to observe: the agent acts at once
+  const blind = new Prospector(new OilNetwork(), OilNetwork.oilGiven);
+  blind.variables = [];
+  assert.equal(blind.execute([]), 'drill');
+  // a decision network with a single action recommends it
+  assert.equal(new DecisionNetwork('drill', null).bestAction(), 'drill');
 });
 
 test('edge cases: a single variable, deterministic CPTs and evidence equal to the query', () => {
   const one = new BayesNet([['A', '', 0.3]]);
   close(enumerationAsk('A', {}, one).get(true), 0.3);
   close(eliminationAsk('A', {}, one).get(true), 0.3);
-  assert.throws(() => enumerationAsk('A', { A: true }, one));
-  assert.throws(() => eliminationAsk('A', { A: true }, one));
-  assert.throws(() => gibbsAsk('A', { A: true }, one, 10, new RNG(1)));
+  // evidence on the query variable: a point mass on the observed value
+  for (const ask of [enumerationAsk, eliminationAsk]) {
+    assert.equal(ask('A', { A: true }, one).get(true), 1);
+    assert.equal(ask('A', { A: false }, one).get(true), 0);
+    const b = ask('Burglary', { Burglary: true, JohnCalls: true }, burglary);
+    assert.deepEqual([b.get(true), b.get(false)], [1, 0]);
+  }
+  assert.equal(gibbsAsk('A', { A: true }, one, 10, new RNG(1)).get(true), 1);
+  assert.equal(gibbsAsk('Rain', { Rain: false, Sprinkler: true }, sprinkler, 50, new RNG(1)).get(false), 1);
+  assert.equal(rejectionSampling('Rain', { Rain: true }, sprinkler, 200, new RNG(2)).get(true), 1);
+  assert.equal(likelihoodWeighting('Rain', { Rain: true, WetGrass: true }, sprinkler, 200, new RNG(3)).get(true), 1);
+  // a single variable: the samplers estimate its prior
+  close(rejectionSampling('A', {}, one, 20000, new RNG(9)).get(true), 0.3, 0.02);
+  close(likelihoodWeighting('A', {}, one, 20000, new RNG(10)).get(true), 0.3, 0.02);
+  close(gibbsAsk('A', {}, one, 20000, new RNG(11)).get(true), 0.3, 0.02);
+  assert.deepEqual(Object.keys(priorSample(one, new RNG(0))), ['A']);
+  const rngOne = new RNG(12);
+  close(Array.from({ length: 20000 }, () => priorSample(one, rngOne).A).filter(Boolean).length / 20000, 0.3, 0.02);
   const det = new BayesNet([['A', '', 1], ['B', 'A', { T: 0, F: 1 }]]);
   assert.equal(enumerationAsk('B', {}, det).get(true), 0);
   assert.equal(eliminationAsk('A', { B: false }, det).get(true), 1);
@@ -308,12 +333,64 @@ test('edge cases: distributions with one value and already normalized ones', () 
   const J = new JointProbDist(['A']);
   J.set([true], 0.4); J.set([false], 0.6);
   close(enumerateJointAsk('A', {}, J).get(true), 0.4);
-  assert.throws(() => enumerateJointAsk('A', { A: true }, J));
+  assert.deepEqual([enumerateJointAsk('A', { A: true }, J).get(true), enumerateJointAsk('A', { A: false }, J).get(true)], [1, 0]);
+  // evidence of probability 0: the book leaves NORMALIZE of a zero vector undefined, here 0 / 0
+  const K = new JointProbDist(['A', 'B']);
+  K.set([true, true], 0.5); K.set([false, false], 0.5); K.set([true, false], 0); K.set([false, true], 0);
+  close(enumerateJointAsk('A', { B: true }, K).get(true), 1);
+  const impossible = enumerateJointAsk('A', { B: 'maybe' }, K);
+  assert.ok(Number.isNaN(impossible.get(true)) && Number.isNaN(impossible.get(false)));
+  const zeros = new ProbDist('Z', { a: 0, b: 0 });
+  assert.ok(Number.isNaN(zeros.get('a')) && Number.isNaN(zeros.get('b')));
+});
+
+test('edge cases: BIF texts and hybrid nodes that are empty, have one variable or unknown names', () => {
+  assert.deepEqual(readBif('').variables, []);
+  assert.deepEqual(readBif('network empty { }').nodes, []);
+  const single = readBif(`variable Coin { type discrete [ 2 ] { heads, tails }; }
+    probability ( Coin ) { table 0.4, 0.6; }`);
+  assert.deepEqual(single.variables, ['Coin']);
+  assert.deepEqual(single.variableNode('Coin').parents, []);
+  close(enumerationAsk('Coin', {}, single).get('tails'), 0.6);
+  // a parent that has no block of its own
+  assert.throws(() => readBif(`variable B { type discrete [ 2 ] { yes, no }; }
+    probability ( B | Ghost ) { (yes) 0.5, 0.5; (no) 0.5, 0.5; }`), /No probability or variable block for Ghost/);
+  // a continuous node without parents is a Gaussian around b, a soft threshold at its mean is 1/2
+  const alone = new ContinuousBayesNode('Cost', '', '', { '': { a: {}, b: 5, sigma: 2 } }, 'c');
+  assert.deepEqual(alone.parents, []);
+  close(alone.continuousP(5, {}, {}), 1 / (2 * Math.sqrt(2 * Math.PI)));
+  const cost = new ContinuousBayesNode('Cost', 'Subsidy', 'Harvest', { true: { a: { Harvest: -0.5 }, b: 5, sigma: 1 } }, 'c');
+  assert.throws(() => cost.continuousP(4, { Harvest: 2 }, { Subsidy: false }), /No parameters of Cost/);
+  assert.throws(() => cost.continuousP(4, { Harvest: 2 }, {}), /No parameters of Cost/);
+});
+
+test('edge cases: DT-AGENT with a single action and with ties', () => {
+  const belief = (utilities) => ({ observe() {}, actions: () => Object.keys(utilities), expectedOutcomeUtility: (a) => utilities[a] });
+  assert.equal(DTAgentProgram(belief({ only: -5 }))('p'), 'only');
+  // equal expected utilities: the first action listed is kept
+  assert.equal(DTAgentProgram(belief({ left: 1, right: 1 }))('p'), 'left');
+  assert.equal(DTAgentProgram(belief({ right: 1, left: 1 }))('p'), 'right');
 });
 
 test('edge cases: empty evidence, one step, lag 0 and asymmetric transitions in temporal models', () => {
   const hmm = umbrella();
-  assert.deepEqual(forwardBackward(hmm, []), [hmm.prior]);
+  // no evidence: the vector of smoothed estimates for steps 1..t is empty
+  assert.deepEqual(forwardBackward(hmm, []), []);
+  // one observation: smoothing equals filtering
+  closeAll(forwardBackward(hmm, [true])[0], forward(hmm, hmm.prior, true), 1e-12);
+  // a certain prior with no transition away stays certain
+  const stuck = new HiddenMarkovModel([[1, 0], [0, 1]], [[0.9, 0.2], [0.1, 0.8]], [1, 0]);
+  for (const v of forwardBackward(stuck, [false, true, false])) assert.deepEqual(v, [1, 0]);
+  // ties everywhere: Viterbi keeps the first state at each step
+  const flat = new HiddenMarkovModel([[0.5, 0.5], [0.5, 0.5]], [[0.5, 0.5], [0.5, 0.5]]);
+  assert.deepEqual(viterbi(flat, [true, false, true])[0], [true, true, true]);
+  // a sensor that rules out the second state leaves only particles of the first
+  const sure = new HiddenMarkovModel([[0.7, 0.3], [0.3, 0.7]], [[0.9, 0], [0.1, 1]]);
+  assert.deepEqual(particleFiltering(true, 50, sure, new RNG(13)), Array(50).fill('A'));
+  // a noiseless sensor pins the Kalman estimate to the observation
+  const [[mean, cov]] = kalmanFilter(new KalmanFilter([[1]], [[1]], [[1]], [[0]]), [0], [[1]], [3]);
+  close(mean[0], 3, 1e-12);
+  close(cov[0][0], 0, 1e-12);
   assert.deepEqual(viterbi(hmm, []), [[], []]);
   const [path, probs] = viterbi(hmm, [false]);
   assert.deepEqual(path, [false]);
@@ -328,7 +405,7 @@ test('edge cases: empty evidence, one step, lag 0 and asymmetric transitions in 
   // transitions that are not symmetric: smoothing and Viterbi against brute force
   const lop = new HiddenMarkovModel([[0.9, 0.1], [0.4, 0.6]], [[0.75, 0.3], [0.25, 0.7]], [0.3, 0.7]);
   const ev = [true, false, false, true];
-  closeAll(forwardBackward(lop, ev).map((v) => v[0]), bruteSmoothing(lop, ev), 1e-9);
+  closeAll(forwardBackward(lop, ev).map((v) => v[0]), bruteSmoothing(lop, ev).slice(1), 1e-9);
   let best = -1, bestPath;
   for (let mask = 0; mask < 16; mask++) {
     const x = [0, 1, 2, 3].map((k) => (mask >> k) & 1);
@@ -386,4 +463,45 @@ test('ProbabilisticWumpusAgent: the danger of the squares (Section 13.6, Exercis
   close(danger.get('1,3'), 0.31, 0.005);
   close(danger.get('2,2'), 0.86, 0.005);
   assert.deepEqual(agent.chooseRisk([[2, 2], [3, 1]]), [3, 1]);
+});
+
+test('edge cases of the generative programs: nothing to generate, one item, certain detections', () => {
+  const rng = new RNG(21);
+  // no letters: a blank image; the bigram model of no words is empty, and lambda = 0 gives no letters
+  assert.deepEqual(generateLetters(0, rng), []);
+  assert.ok(render([], 8, 12).flat().every((x) => x === 0));
+  const [initial, transition] = letterBigramModel([]);
+  assert.equal(initial.size + transition.size, 0);
+  assert.deepEqual(generateMarkovLetters(0, initial, transition, rng), []);
+  // a single one-letter word: every letter is that one (no transition, so back to the initial)
+  const [i1, t1] = letterBigramModel(['a']);
+  assert.ok(generateMarkovLetters(20, i1, t1, rng).every((c) => c === 'a'));
+  // the citation world with no citations, or exactly one
+  assert.deepEqual(generateCitationWorld(0, new RNG(22))[2], []);
+  const [, papers, [only, ...rest]] = generateCitationWorld(1, new RNG(23));
+  assert.ok(papers.length === 0 || (only && rest.length === 0 && papers.includes(only.citedPaper)));
+  // no stations detect nothing; no events and no noise give an empty world
+  assert.deepEqual(generateSeismicWorld([], 3600, 1 / 1800, 1 / 600, uniformEarth, new RNG(24))[1], []);
+  assert.deepEqual(generateSeismicWorld([[0, 0]], 3600, 0, 0, uniformEarth, new RNG(25)), [[], []]);
+  const [events, detections] = generateSeismicWorld([[0, 0]], 3600, 1 / 1800, 0, uniformEarth, new RNG(26));
+  assert.ok(detections.every((d) => d.station === 0 && events.includes(d.event)));
+  // radar: no time steps, and detection of probability 1 or 0 without false alarms
+  assert.deepEqual(generateRadarWorld(0), [[], []]);
+  const always = generateRadarWorld(20, { falseAlarmRate: 0, detectionProb: () => 1, rng: new RNG(27) });
+  const steps = always[0].reduce((s, a) => s + a.track.size, 0);
+  assert.equal(always[1].length, steps);
+  const never = generateRadarWorld(20, { falseAlarmRate: 0, detectionProb: () => 0, rng: new RNG(28) });
+  assert.deepEqual(never[1], []);
+});
+
+test('edge cases: an empty Bayesian network, a dynamic network of one step', () => {
+  const empty = new BayesNet([]);
+  assert.deepEqual(empty.variables, []);
+  assert.deepEqual(priorSample(empty, new RNG(29)), {});
+  // one step of evidence: the same filtered estimate as the forward step of the umbrella HMM
+  const dbn = new DynamicBayesNet([['Rain', '', 0.3]], [['Rain', 'Rain_prev', { T: 0.7, F: 0.3 }]],
+    [['Umbrella', 'Rain', { T: 0.9, F: 0.2 }]]);
+  const hmm = new HiddenMarkovModel([[0.7, 0.3], [0.3, 0.7]], [[0.9, 0.2], [0.1, 0.8]], [0.3, 0.7]);
+  close(dbn.filter([{ Umbrella: true }], 'Rain').get(true), forward(hmm, hmm.prior, true)[0], 1e-12);
+  assert.deepEqual(dbn.unroll(1).variables, ['Rain_0', 'Rain_1', 'Umbrella_1']);
 });

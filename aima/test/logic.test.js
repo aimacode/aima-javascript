@@ -285,6 +285,10 @@ test('SATPlan', () => {
   const grid = { '00': { Right: '01', Down: '10' }, '01': { Left: '10', Down: '11' },
     10: { Right: '10', Up: '10', Left: '10', Down: '10' }, 11: { Left: '10', Up: '01' } };
   assert.deepEqual(satPlan('00', grid, '11', 4), ['Right', 'Down']);
+  // t = 0 is tried: the empty plan, distinct from failure (null), when init is the goal
+  assert.deepEqual(satPlan('A', t, 'A', 0), []);
+  assert.deepEqual(satPlan('A', t, 'A', 3), []);
+  assert.equal(satPlan('A', t, 'B', 0), null);
 });
 
 test('unify and subst', () => {
@@ -479,4 +483,85 @@ test('OneCNFWumpusAgent: the first moves and what 1-CNF loses (Exercise 7.35)', 
   agent.program([]);
   agent.program(['Breeze']);
   assert.equal(agent.belief[String(breezeAt(2, 1))], true);
+});
+
+test('propositional edge cases: no clauses, a single symbol, no flips, ties of the heuristics', () => {
+  const heuristics = [noBranchingHeuristic, moms, momsf, posit, zm, dlis, dlcs, jw, jw2];
+  // a valid sentence has every model, a single symbol is satisfied by making it true
+  for (const h of heuristics) {
+    assert.deepEqual(dpllSatisfiable('P', h), { P: true });
+    assert.equal(dpllSatisfiable('P & ~P', h), false);
+    assert.deepEqual(h([P], [P]), [P, true]);
+    // ties of the counts: the first symbol is chosen, with the value true
+    assert.deepEqual(h([A, B], [expr('A | B')]), [A, true]);
+  }
+  for (const strategy of [noRestart, luby, glucose]) {
+    assert.deepEqual(cdclSatisfiable('P', 0.95, strategy), { P: true });
+    assert.equal(cdclSatisfiable('P & ~P', 0.95, strategy), false);
+  }
+  // restarts: Luby starts at 1, 1, 2 (times the unit), Glucose never restarts on no learnt clauses
+  assert.deepEqual([1, 2, 3, 4].map((r) => [1, 2, 3, 4].find((u) => luby(0, r, new Array(u), 0, 1))), [1, 1, 2, 1]);
+  assert.equal(glucose(10, 1, [], 5), false);
+  // WalkSAT: no clauses are satisfied by the empty model, a single symbol by making it true,
+  // no flips give failure, and p = 0 or 1 (greedy or random moves only) still find a model
+  assert.deepEqual(WalkSAT([], 0.5, 100, mulberry32(1)), {});
+  assert.deepEqual(WalkSAT([P], 0.5, 100, mulberry32(1)), { P: true });
+  assert.equal(WalkSAT([P, Q], 0.5, 0, mulberry32(2)), null);
+  const clauses = [expr('A | B'), expr('~A | C'), expr('~B | ~C')];
+  for (const p of [0, 1]) {
+    const model = WalkSAT(clauses, p, 1000, mulberry32(3));
+    assert.ok(clauses.every((c) => plTrue(c, model)));
+  }
+  // CNF of a single symbol, and of a sentence already in CNF
+  assert.equal(String(toCnf('P')), 'P');
+  assert.equal(String(toCnf('(A | B) & ~C')), '((A | B) & ~C)');
+  assert.equal(expr('P').op, 'P');
+  assert.deepEqual(expr('P').args, []);
+  // map coloring: one region with one color, two neighbors with one color, no region at all
+  assert.deepEqual(cdclSatisfiable(MapColoringSAT(['R'], 'A: ')), { A_R: true });
+  assert.equal(cdclSatisfiable(MapColoringSAT(['R'], 'A: B; B: ')), false);
+  assert.equal(String(MapColoringSAT(['R', 'G'], {})), 'true');
+});
+
+test('agents edge cases: a KB that entails no action, the gold in the start square', () => {
+  // no ShouldDo sentence is entailed, so the knowledge-based agent does nothing
+  assert.equal(KBAgentProgram(new FolKB())('Glitter'), null);
+  const agent = new HybridWumpusAgent(2);
+  assert.equal(agent.program(['Glitter']), 'Grab');
+  assert.equal(agent.program([]), 'Climb');
+});
+
+test('first-order edge cases: empty substitutions and KBs, facts, no match', () => {
+  assert.equal(String(subst({}, expr('P(x, A)'))), 'P(x, A)');
+  // a binding of a variable that does not occur changes nothing
+  assert.equal(String(subst({ y: expr('B') }, expr('P(x, A)'))), 'P(x, A)');
+  assert.equal(String(folToCnf('P(A)')), 'P(A)');
+  assert.equal(String(folToCnf('P(x) | Q(x)')), '(P(x) | Q(x))');
+  // forward and backward chaining: a fact is proved with the empty substitution, a query the
+  // KB does not entail and a query to an empty KB give no answer
+  assert.deepEqual([...folFcAsk(crimeKb(), expr('Enemy(Nono, America)'))], [{}]);
+  assert.deepEqual([...folBcAsk(crimeKb(), expr('Enemy(Nono, America)'))], [{}]);
+  assert.equal([...folFcAsk(crimeKb(), expr('Criminal(Nono)'))].length, 0);
+  assert.equal([...folFcAsk(new FolKB(), expr('P(A)'))].length, 0);
+  assert.equal([...folBcAsk(new FolKB(), expr('P(A)'))].length, 0);
+  // APPEND of empty lists, and the only split of the empty list
+  assert.deepEqual(appendSolutions([], [], new LogicVariable()), [[[], [], []]]);
+  assert.deepEqual(appendSolutions(new LogicVariable(), new LogicVariable(), []), [[[], [], []]]);
+  // resolution: no clauses prove nothing, a fact proves itself
+  assert.equal(folResolution([], 'P(A)'), false);
+  assert.equal(folResolution(['P(A)'], 'P(A)'), true);
+  assert.equal(folResolution(['P(x)'], 'P(A)'), true);
+  // a contradictory KB entails every query, even one with a predicate it never mentions
+  assert.equal(folResolution(['P(A)', '~P(A)'], 'Q(B)'), true);
+  assert.equal(folResolution(['P(x) | R(x)', '~P(A)', '~R(y)'], 'Q(B)'), true);
+  assert.equal(folResolution(['P(A)', '~P(B)'], 'Q(B)'), false);
+  // demodulation and paramodulation with nothing to rewrite
+  assert.equal(String(demodulate(expr('Equal(F(x), G(x))'), expr('P(H(A))'))), 'P(H(A))');
+  assert.deepEqual(paramodulate(expr('P(A)'), expr('Q(B)')), []);
+  // subsumption: a clause subsumes itself, a more general clause subsumes a longer one, not back
+  assert.ok(subsumes(expr('P(A)'), expr('P(A)')));
+  assert.ok(subsumes(expr('P(x)'), expr('P(A) | Q(B)')));
+  assert.ok(!subsumes(expr('P(A) | Q(B)'), expr('P(x)')));
+  // two variants subsume each other
+  assert.ok(subsumes(expr('P(x)'), expr('P(y)')) && subsumes(expr('P(y)'), expr('P(x)')));
 });

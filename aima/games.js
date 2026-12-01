@@ -36,6 +36,7 @@ export function minmaxDecision(state, game) {
     for (const a of game.actions(s)) v = Math.min(v, maxValue(game.result(s, a)));
     return v;
   };
+  if (game.terminalTest(state)) return null; // the game is over: no move
   const actions = game.actions(state);
   return actions.length ? argmax(actions, (a) => minValue(game.result(state, a))) : null;
 }
@@ -66,6 +67,7 @@ export function expectMinmax(state, game) {
     }
     return sum;
   };
+  if (game.terminalTest(state)) return null;
   const actions = game.actions(state);
   return actions.length ? argmax(actions, (a) => chanceNode(state, a)) : null;
 }
@@ -94,6 +96,7 @@ export function alphaBetaSearch(state, game) {
     return v;
   };
   let bestScore = -Infinity, bestAction = null;
+  if (game.terminalTest(state)) return null;
   for (const a of game.actions(state)) {
     const v = minValue(game.result(state, a), bestScore, Infinity);
     if (v > bestScore) { bestScore = v; bestAction = a; }
@@ -127,6 +130,7 @@ export function alphaBetaCutoffSearch(state, game, d = 4, cutoffTest = null, eva
     return v;
   };
   let bestScore = -Infinity, bestAction = null;
+  if (game.terminalTest(state)) return null;
   for (const a of game.actions(state)) {
     const v = minValue(game.result(state, a), bestScore, Infinity, 1);
     if (v > bestScore) { bestScore = v; bestAction = a; }
@@ -184,6 +188,9 @@ export function monteCarloTreeSearch(state, game, N = 1000, rng = Math.random) {
   };
   const root = new MCTNode(null, state);
   if (game.terminalTest(state)) return null;
+  // the root is expanded first, so that with N = 0 playouts (all the moves tied at 0) the
+  // first legal move is returned
+  expand(root);
   for (let i = 0; i < N; i++) {
     const child = expand(select(root));
     backprop(child, simulate(child.state));
@@ -231,9 +238,11 @@ export class Game {
   /** Print the state. */
   display(state) { console.log(state); }
 
-  /** Play an n-person, move-alternating game; return the final utility for the first player to move. */
+  /** Play an n-person, move-alternating game; return the final utility for the first player to
+   * move (at once, with no move, when the initial state is terminal). */
   playGame(...players) {
     let state = this.initial;
+    if (this.terminalTest(state)) return this.utility(state, this.toMove(this.initial));
     for (;;) {
       for (const player of players) {
         state = this.result(state, player(this, state));
@@ -256,6 +265,7 @@ export class StochasticGame extends Game {
   playGame(...players) {
     const rng = this.rng || Math.random;
     let state = this.initial;
+    if (this.terminalTest(state)) return this.utility(state, this.toMove(this.initial));
     for (;;) {
       for (const player of players) {
         state = this.outcome(state, randomChoice(this.chances(state), rng));

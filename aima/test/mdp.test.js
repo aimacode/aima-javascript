@@ -143,3 +143,37 @@ test('edge cases: zero rewards, terminal-only and one-state MDPs, k = 0, impossi
   // a lookahead of depth 0 is the greedy choice of depth 1
   assert.equal(pomdpLookahead(tiger(), [0.9, 0.1], 0), pomdpLookahead(tiger(), [0.9, 0.1], 1));
 });
+
+test('edge cases: policy iteration and evaluation on terminal states, ties and empty policies', () => {
+  // the only state is terminal: its action is null and its utility its reward
+  const one = new MDP('s', ['x'], ['s'], {}, { s: 3 }, ['s']);
+  assert.deepEqual([...policyIteration(one, mulberry32(1))], [['s', null]]);
+  assert.equal(policyEvaluation(new Map([['s', null]]), new Map([['s', 0]]), one, 5).get('s'), 3);
+  // an empty policy takes no action anywhere, so every state is worth its reward
+  const t = { a: { go: [[1, 'b']], stay: [[1, 'a']] } };
+  const mdp = new MDP('a', ['go', 'stay'], ['b'], t, { a: -1, b: 10 });
+  const U = policyEvaluation(new Map(), new Map([['a', 0], ['b', 0]]), mdp, 5);
+  assert.deepEqual([U.get('a'), U.get('b')], [-1, 10]);
+  // two actions with the same effect: the policy it starts from is kept, whichever it is
+  const same = new MDP('a', ['left', 'right'], ['b'], { a: { left: [[1, 'b']], right: [[1, 'b']] } }, { a: 0, b: 1 });
+  assert.equal(policyIteration(same, () => 0).get('a'), 'left');
+  assert.equal(policyIteration(same, () => 0.99).get('a'), 'right');
+});
+
+test('edge cases: POMDP value iteration with a perfect sensor and a short horizon', () => {
+  // a perfect sensor and gamma near 0: the utility of a corner of the belief simplex is the
+  // best immediate reward in that state (5 for opening the first door when the tiger is behind
+  // the second), and the middle is worth the best expected reward, -1 for listening
+  const perfect = tiger(undefined, [[[0.5, 0.5], [0.5, 0.5]], [[0.5, 0.5], [0.5, 0.5]], [[1, 0], [0, 1]]]);
+  perfect.gamma = 1e-9;
+  const plans = [...pomdpValueIteration(perfect, 0.1).values()].flat();
+  const utility = (b) => Math.max(...plans.map((alpha) => alpha[0] * b[0] + alpha[1] * b[1]));
+  assert.ok(Math.abs(utility([1, 0]) - 5) < 1e-6);
+  assert.ok(Math.abs(utility([0, 1]) - 5) < 1e-6);
+  assert.ok(Math.abs(utility([0.5, 0.5]) + 1) < 1e-6);
+  assert.deepEqual(updateBelief(perfect, [0.5, 0.5], '2', 0), [1, 0]);
+  // a dynamic decision network with a single action has nothing to choose
+  const listenOnly = tiger();
+  listenOnly.actions = ['2'];
+  assert.equal(pomdpLookahead(listenOnly, [0.9, 0.1], 2), '2');
+});

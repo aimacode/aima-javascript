@@ -159,8 +159,9 @@ export class SimpleProblemSolvingAgentProgram {
     if (!this.seq.length) {
       const goal = this.formulateGoal(this.state);
       const problem = this.formulateProblem(this.state, goal);
-      this.seq = this.search(problem);
-      if (!this.seq || !this.seq.length) return null;
+      // a failed search gives the null action, and the next percept formulates again
+      this.seq = this.search(problem) ?? [];
+      if (!this.seq.length) return null;
     }
     return this.seq.shift();
   }
@@ -297,19 +298,23 @@ export function iterativeDeepeningSearch(problem) {
   }
 }
 
+/** Extends the forward node along the states of the backward path, which ends at the
+ * goal, and returns the goal Node of the whole path; actions must be reversible. */
+function joinPaths(problem, forward, backward) {
+  let node = forward;
+  for (const b of backward.path().slice(0, -1).reverse()) {
+    const action = [...problem.actions(node.state)].find((a) => stateKey(problem.result(node.state, a)) === b.key);
+    node = node.childNode(problem, action);
+  }
+  return node;
+}
+
 /** [Section 3.4.5] Uninformed bidirectional search: breadth-first from the initial
  * state and backward from the single goal state, a whole level of the smaller
  * frontier at a time, until the two meet. Actions must be reversible. Returns the
  * goal Node of a path with the fewest steps, or null. */
 export function bidirectionalBreadthFirstSearch(problem) {
-  function join(forward, backward) {
-    let node = forward;
-    for (const b of backward.path().slice(0, -1).reverse()) {
-      const action = [...problem.actions(node.state)].find((a) => stateKey(problem.result(node.state, a)) === b.key);
-      node = node.childNode(problem, action);
-    }
-    return node;
-  }
+  const join = (forward, backward) => joinPaths(problem, forward, backward);
   if (problem.goalTest(problem.initial)) return new Node(problem.initial);
   const start = new Node(problem.initial), end = new Node(problem.goal);
   const reachedF = new Map([[start.key, start]]), reachedB = new Map([[end.key, end]]);
@@ -337,10 +342,12 @@ export function bidirectionalBreadthFirstSearch(problem) {
 }
 
 /** [Figure 3.14] Bidirectional best-first search, as the meet-in-the-middle (MM)
- * algorithm of Holte et al. (2016): the cost of an optimal path, Infinity if none.
- * The backward heuristic is problem.h with initial and goal swapped. */
+ * algorithm of Holte et al. (2016): as in the figure, it returns the goal Node of an
+ * optimal path (the root when the start is a goal), or null (failure) if there is
+ * none. The backward heuristic is problem.h with initial and goal swapped, and the
+ * actions must be reversible with equal costs. */
 export function bidirectionalSearch(problem) {
-  if (problem.goalTest(problem.initial)) return 0;
+  if (problem.goalTest(problem.initial)) return new Node(problem.initial);
   const e = problem instanceof GraphProblem ? problem.findMinEdge() : 0;
   const reversed = Object.create(problem);
   reversed.initial = problem.goal; reversed.goal = problem.initial;
@@ -361,11 +368,12 @@ export function bidirectionalSearch(problem) {
     }
     return [prMin, fMin, gMin];
   }
-  let U = Infinity;
+  let U = Infinity, best = null;
+  const solution = () => (best ? joinPaths(problem, ...best) : null);
   while (sides[0].open.size && sides[1].open.size) {
     const [prF, fF, gF] = findMin(sides[0]), [prB, fB, gB] = findMin(sides[1]);
     const C = Math.min(prF, prB);
-    if (U <= Math.max(C, fF, fB, gF + gB + e)) return U;
+    if (U <= Math.max(C, fF, fB, gF + gB + e)) return solution();
     const [side, other] = C === prF ? [sides[0], sides[1]] : [sides[1], sides[0]];
     // the open node of priority C with the smallest g
     let n = null;
@@ -380,10 +388,13 @@ export function bidirectionalSearch(problem) {
         side.open.delete(c.key); side.closed.delete(c.key);
       }
       side.g.set(c.key, g); side.open.set(c.key, c);
-      if (other.open.has(c.key)) U = Math.min(U, g + other.g.get(c.key));
+      if (other.open.has(c.key) && g + other.g.get(c.key) < U) {
+        U = g + other.g.get(c.key);
+        best = side === sides[0] ? [c, other.open.get(c.key)] : [other.open.get(c.key), c];
+      }
     }
   }
-  return Infinity;
+  return solution();
 }
 
 // ______________________________________________________________________________
@@ -678,6 +689,7 @@ export class PourProblem extends Problem {
 export class PeakFindingProblem extends Problem {
   constructor(initial, grid, definedActions = directions4) {
     super(initial);
+    if (!grid.length || !grid[0].length) throw new Error('PeakFindingProblem: the grid is empty');
     this.grid = grid; this.definedActions = definedActions;
     this.n = grid.length; this.m = grid[0].length;
   }

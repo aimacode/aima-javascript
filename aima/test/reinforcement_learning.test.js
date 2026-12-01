@@ -142,3 +142,49 @@ test('tdSelfPlay learns a linear tic-tac-toe evaluation (Exercise 21.9)', () => 
   // a final state has its true utility
   assert.equal(linearEvaluation(game, weights, ticTacToeFeatures, play([1, 1], [2, 1], [1, 2], [2, 2], [1, 3])), 1);
 });
+
+/** s --go--> g in one deterministic step: R(s) = -0.04, R(g) = 1. */
+const chain = (gamma = 0.9, init = 's') => new MDP({ init, actlist: ['go'], terminals: ['g'], states: ['s', 'g'],
+  reward: [['s', -0.04], ['g', 1]], transitions: () => [[1, 'g']], gamma });
+const chainPolicy = new Map([['s', 'go'], ['g', null]]);
+
+test('edge cases: agents that start in a terminal state', () => {
+  const atGoal = chain(0.9, 'g');
+  for (const agent of [new PassiveADPAgent(chainPolicy, atGoal), new PassiveTDAgent(chainPolicy, atGoal),
+    new ExploratoryADPAgent(atGoal, 2, 2)]) {
+    assert.equal(agent.program(['g', 1]), null);
+    assert.equal(agent.U.get('g'), 1);
+    assert.equal(agent.s, null);
+  }
+});
+
+test('edge cases: a single step to the goal, and no discount of the future', () => {
+  const mdp = chain();
+  const adp = new PassiveADPAgent(chainPolicy, mdp), td = new PassiveTDAgent(chainPolicy, mdp);
+  const due = new PassiveDUEAgent(chainPolicy, mdp), explorer = new ExploratoryADPAgent(mdp, 1, 2);
+  for (const agent of [adp, td, due, explorer]) runSingleTrial(agent, mdp, mulberry32(1));
+  const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
+  // ADP solves U(s) = R(s) + gamma U(g); TD moves U(s) halfway (alpha = 1/2) to that target;
+  // DUE averages the reward-to-go of the single trial
+  close(adp.U.get('s'), -0.04 + 0.9);
+  close(td.U.get('s'), (-0.04 + (-0.04 + 0.9)) / 2);
+  close(due.estimateU().get('s'), 0.96);
+  // the exploratory agent has a single action to try, and learns the same utility
+  assert.equal(explorer.bestAction('s')[0], 'go');
+  close(explorer.U.get('s'), -0.04 + 0.9);
+  // with gamma = 0 the future does not count: the utility of a state is its reward
+  const myopic = chain(0);
+  const adp0 = new PassiveADPAgent(chainPolicy, myopic), td0 = new PassiveTDAgent(chainPolicy, myopic, () => 1);
+  for (const agent of [adp0, td0]) runSingleTrial(agent, myopic, mulberry32(2));
+  close(adp0.U.get('s'), -0.04);
+  close(td0.U.get('s'), -0.04);
+});
+
+test('edge cases: SARSA and Q-learning on ties of the exploration function', () => {
+  const grid = new GridMDP([[-0.04, +1]], [[1, 0]]);
+  // every action is untried, so f gives Rplus to all of them and the first one is taken
+  for (const Agent of [SARSALearningAgent, QLearningAgent]) {
+    assert.equal(new Agent(grid, 2, 2).explore([0, 0]), grid.actlist[0]);
+    assert.equal(new Agent(grid, 0, 2).explore([0, 0]), grid.actlist[0]);
+  }
+});

@@ -424,3 +424,181 @@ test('edge cases: a single example, one class, ties and empty counts', () => {
   assert.equal(euclideanDistance([], []), 0);
   assert.deepEqual(weightedReplicate(['a'], [1], 3), ['a', 'a', 'a']);
 });
+
+test('edge cases: decision trees and decision lists with no examples, one example, ties or no consistent list', () => {
+  const restaurant = RestaurantDataSet();
+  // no consistent decision list: two equal inputs with different outcomes give failure
+  assert.equal(DecisionListLearner(new DataSet({ examples: [[1, 'yes'], [1, 'no']] })), null);
+  // with tests of one literal the XOR examples have no consistent list, with two they have one
+  const xor = new DataSet({ examples: [[0, 0, 'no'], [0, 1, 'yes'], [1, 0, 'yes'], [1, 1, 'no']] });
+  assert.equal(DecisionListLearner(xor, 1), null);
+  assert.equal(errRatio(DecisionListLearner(xor, 2), xor), 0);
+  // a single example: one test of one literal, then the trivial test
+  const one = new DataSet({ examples: [[1, 0, 'yes']] });
+  const dll = DecisionListLearner(one);
+  assert.deepEqual(dll.decisionList, [[[[0, 1]], 'yes'], [[], null]]);
+  assert.equal(dll([1, 5]), 'yes');
+  // no examples: the trivial decision list, and the tree of the plurality of the parent (none here)
+  const empty = new DataSet({ examples: [], attrs: [0, 1], values: [[0, 1], ['a', 'b']], target: 1 });
+  assert.deepEqual(DecisionListLearner(empty).decisionList, [[[], null]]);
+  assert.equal(DecisionTreeLearner(empty).predict([0]), 'a');
+  // an attribute with an empty domain gives no branch; the fork falls back to the plurality
+  const noValues = new DataSet({ examples: [[0, 'a'], [1, 'b']], target: 1 });
+  noValues.values[0] = [];
+  const tree = DecisionTreeLearner(noValues);
+  assert.equal(tree.branches.size, 0);
+  assert.equal(tree.predict([1]), 'a');
+  // ties of information gain: the first attribute of the inputs is chosen
+  const tied = new DataSet({ examples: [[0, 0, 'a'], [1, 1, 'b']] });
+  assert.equal(DecisionTreeLearner(tied).attr, 0);
+  assert.equal(errRatio(DecisionTreeLearner(restaurant), restaurant), 0);
+});
+
+test('edge cases: data sets and model selection with no or one example and ties', () => {
+  const empty = new DataSet({ examples: [] });
+  assert.deepEqual([empty.attrs, empty.values, empty.examples], [[], [], []]);
+  const one = new DataSet({ examples: [[1, 2, 'x']] });
+  assert.deepEqual(one.values, [[1], [2], ['x']]);
+  assert.deepEqual(one.inputs, [0, 1]);
+  assert.equal(one.target, 2);
+  assert.deepEqual(one.sanitize([1, 2, 'x']), [1, 2, null]);
+  // a learner whose error does not depend on the size: every size ties and the smallest wins
+  const sizes = [];
+  const data = new DataSet({ examples: Array.from({ length: 10 }, (_, i) => [i, i % 2]) });
+  const constant = (d, size) => { sizes.push(size); return () => 0; };
+  crossValidationWrapper(constant, data, 5, 1, mulberry32(15));
+  assert.equal(sizes[sizes.length - 1], 1);
+  assert.equal(Math.max(...sizes), 2);
+});
+
+test('edge cases: logical learners with no examples, one example or no consistent hypothesis', () => {
+  const pizza = { Pizza: 'Yes', GOAL: true };
+  assert.deepEqual(currentBestLearning([], [{ Pizza: 'Yes' }]), [{ Pizza: 'Yes' }]);
+  assert.deepEqual(guessValue(pizza, currentBestLearning([pizza], [], [], mulberry32(16))), true);
+  const contradiction = [pizza, { Pizza: 'Yes', GOAL: false }];
+  assert.equal(currentBestLearning(contradiction, [], [], mulberry32(17)), 'FAIL');
+  assert.deepEqual(versionSpaceLearning([]), []);
+  const V = versionSpaceLearning([pizza]);
+  assert.ok(V.length > 0 && V.every((h) => guessValue(pizza, h)));
+  assert.deepEqual(versionSpaceLearning(contradiction), []);
+  // no examples: the empty set of attributes is a consistent determination
+  assert.deepEqual(minimalConsistentDet([], ['Pizza']), new Set());
+  assert.equal(minimalConsistentDet(contradiction, ['Pizza']), null);
+});
+
+test('edge cases: FOIL with no positive examples, or with no negative ones', () => {
+  const family = new FOILContainer(['Father(Mark, Peter)', 'Mother(Anne, Peter)']);
+  assert.deepEqual(family.foil([[], [{ x: 'Peter', y: 'Mark' }]], 'Parent(x, y)'), []);
+  // no negative example to exclude: the clause has an empty body and covers every positive one
+  const clauses = family.foil([[{ x: 'Mark', y: 'Peter' }, { x: 'Anne', y: 'Peter' }], []], 'Parent(x, y)');
+  assert.equal(clauses.length, 1);
+  assert.deepEqual(clauses[0][1], []);
+});
+
+test('edge cases: linear models, neighbors and ensembles with one example, no epochs and ties', () => {
+  const rng = mulberry32(18);
+  // a single example is fitted exactly by the regression line
+  const line = LinearLearner(new DataSet({ examples: [[2, 5]] }), 0.1, 500, rng);
+  assert.ok(close(line([2]), 5, 1e-6));
+  // zero epochs leave the initial random weights in [-0.5, 0.5]
+  const untrained = LinearLearner(new DataSet({ examples: [[2, 5], [1, 3]] }), 0.1, 0, mulberry32(19));
+  assert.ok(untrained.weights.every((w) => w >= -0.5 && w <= 0.5));
+  assert.deepEqual(untrained.weights, LinearLearner(new DataSet({ examples: [[0, 0]] }), 0.1, 0, mulberry32(19)).weights);
+  const logistic = LogisticLinearLearner(new DataSet({ examples: [[1, 1]] }), 1, 2000, rng);
+  assert.ok(logistic([1]) > 0.9);
+  const flat = LogisticLinearLearner(new DataSet({ examples: [[1, 1], [0, 0]] }), 1, 0, mulberry32(20));
+  assert.ok(flat.weights.every((w) => w >= -0.5 && w <= 0.5));
+  // a perceptron with one example, or with a single input unit and output class
+  assert.equal(PerceptronLearner(new DataSet({ examples: [[2, 1, 0]] }), 0.1, 100, rng)([2, 1]), 0);
+  assert.equal(PerceptronLearner(new DataSet({ examples: [[3, 0], [1, 0]] }), 0.1, 0, rng)([2]), 0);
+  // k-NN: an equidistant tie goes to the example listed first, k = 1 on a single example
+  const twoPoints = new DataSet({ examples: [[0, 'a'], [2, 'b']] });
+  assert.equal(NearestNeighborLearner(twoPoints, 1)([1]), 'a');
+  assert.equal(NearestNeighborLearner(twoPoints, 2)([1]), 'a');
+  assert.equal(NearestNeighborLearner(new DataSet({ examples: [[0, 'z']] }), 1)([9]), 'z');
+  // ensembles of one learner, and a tied vote that keeps the first prediction
+  const one = new DataSet({ examples: [[1, 0, 'yes']] });
+  assert.equal(EnsembleLearner([PluralityLearner])(one)([0, 0]), 'yes');
+  assert.equal(EnsembleLearner([() => () => 'x', () => () => 'y'])(one)([0, 0]), 'x');
+  assert.equal(weightedMajority([() => 'a'], [0.3])([0]), 'a');
+  assert.equal(weightedMajority([() => 'a', () => 'b'], [1, 1])([0]), 'a');
+  assert.equal(RandomForest(one, 3, rng)([1, 0]), 'yes');
+  const restaurant = RestaurantDataSet();
+  const lone = RandomForest(restaurant, 1, mulberry32(21));
+  assert.ok(['Yes', 'No'].includes(lone(restaurant.examples[0])));
+});
+
+test('edge cases: support vector regression with one example or every example in the tube', () => {
+  const single = new SVR(undefined, 100, 0.1).fit([[1]], [2]);
+  assert.deepEqual(single.w, [0]);
+  assert.ok(close(single.b, 2));
+  assert.deepEqual(new SVR(rbfKernel, 100, 0.1).fit([[1]], [2]).predict([[1], [3]]), [2, 2]);
+  // the constant 1.1 is already within 0.5 of every y: the flattest function, no support vector
+  const tube = new SVR(undefined, 100, 0.5).fit([[0], [1], [2]], [1, 1.2, 1.1]);
+  assert.deepEqual(tube.w, [0]);
+  assert.ok(close(tube.b, 1.1, 1e-9));
+});
+
+test('edge cases: AdaBoost with a perfect learner or one round, weighted replication with zero weights', () => {
+  const restaurant = RestaurantDataSet();
+  // error 0 is raised to eps = 1/(2N), so the hypothesis gets the finite weight log(2N - 1)
+  const one = adaBoost(restaurant, (d) => DecisionTreeLearner(d), 1);
+  assert.equal(errRatio(one, restaurant), 0);
+  assert.deepEqual(weightedReplicate('ABC', [0, 1, 0], 3, mulberry32(22)), ['B', 'B', 'B']);
+  assert.deepEqual(weightedReplicate('ABC', [1, 0, 1], 4, mulberry32(23)), ['A', 'A', 'C', 'C']);
+  assert.deepEqual(weightedReplicate('ABC', [1, 1, 1], 0, mulberry32(24)), []);
+});
+
+test('edge cases: naive Bayes with one example, one value, zero counts and unknown values', () => {
+  const one = new DataSet({ examples: [[1, 'x']] });
+  assert.equal(NaiveBayesLearner(one, false)([1]), 'x');
+  assert.equal(NaiveBayesLearner(one, false)([7]), 'x');
+  const two = new DataSet({ examples: [[1, 'x'], [2, 'y']] });
+  // an input value never seen has probability 0 under every class: the first class is kept
+  assert.equal(NaiveBayesLearner(two, false)([7]), 'x');
+  assert.equal(NaiveBayesLearner(two, false)([2]), 'y');
+  // a Gaussian class from one value per class still classifies by the nearer mean
+  const g = new DataSet({ examples: [[0, 'a'], [0.2, 'a'], [10, 'b'], [10.2, 'b']] });
+  assert.equal(NaiveBayesLearner(g)([1]), 'a');
+  assert.equal(NaiveBayesLearner(new DataSet({ examples: [[1, 'x'], [3, 'x']] }))([100]), 'x');
+  // one example per class leaves the deviations undefined: the nearer example decides
+  const single = NaiveBayesLearner(new DataSet({ examples: [[0, 'a'], [10, 'b']] }));
+  assert.deepEqual([single([1]), single([9])], ['a', 'b']);
+  // a symbol that one class has never produced rules that class out
+  const dist = new Map([[['A', 0.9], new CountingProbDist('aa')], [['B', 0.1], new CountingProbDist('ab')]]);
+  const nb = NaiveBayesLearner(dist, true, true);
+  assert.equal(nb('a'), 'A');
+  assert.equal(nb('b'), 'B');
+  const smoothed = new CountingProbDist('aa', 1);
+  assert.equal(smoothed.get('b'), 1 / 4);
+});
+
+test('edge cases: EM with one component or no iterations, Baum-Welch on short sequences', () => {
+  const rng = mulberry32(25);
+  const points = [[0, 0], [2, 0], [1, 3]];
+  const single = gaussianMixtureEM(points, 1, 1e-4, 100, rng);
+  assert.deepEqual(single.weights, [1]);
+  assert.ok(single.means[0].every((m, f) => close(m, [1, 1][f], 1e-9)));
+  assert.ok(single.responsibilities.every((r) => r[0] === 1));
+  // no iteration: the initial uniform weights and means picked among the points
+  const idle = gaussianMixtureEM([[0, 0], [2, 2], [1, 1], [5, 5]], 2, 1e-4, 0, mulberry32(26));
+  assert.deepEqual(idle.weights, [0.5, 0.5]);
+  assert.ok(idle.means.every((m) => [[0, 0], [2, 2], [1, 1], [5, 5]].some((p) => p[0] === m[0] && p[1] === m[1])));
+  const bags = naiveBayesEM([[1, 0], [1, 1], [0, 1], [1, 1]], 1, 1e-4, 100, rng);
+  assert.deepEqual(bags.weights, [1]);
+  assert.ok(close(bags.probabilities[0][0], 0.75, 1e-9) && close(bags.probabilities[0][1], 0.75, 1e-9));
+  assert.deepEqual(naiveBayesEM([[1, 0], [1, 1]], 2, 1e-4, 0, mulberry32(27)).weights, [0.5, 0.5]);
+  const umbrella = new HiddenMarkovModel([[0.7, 0.3], [0.3, 0.7]], [[0.9, 0.2], [0.1, 0.8]]);
+  assert.equal(sequenceLogLikelihood(umbrella, []), 0);
+  assert.ok(close(sequenceLogLikelihood(umbrella, [true]), Math.log(0.5 * 0.9 + 0.5 * 0.2), 1e-12));
+  for (const [obs, iterations] of [[[], 5], [[true, false], 0]]) {
+    const same = baumWelch(umbrella, obs, iterations);
+    assert.deepEqual([same.transitionModel, same.sensorModel, same.prior],
+      [umbrella.transitionModel, umbrella.sensorModel, umbrella.prior]);
+  }
+  // one observation shows no transition: the transition model is kept, the rest is re-estimated
+  const once = baumWelch(umbrella, [true], 5);
+  assert.deepEqual(once.transitionModel, umbrella.transitionModel);
+  assert.ok(close(once.prior[0], 0.45 / 0.55, 1e-12));
+  assert.deepEqual(once.sensorModel, [[1, 1], [0, 0]]);
+});

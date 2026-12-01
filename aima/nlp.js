@@ -262,11 +262,15 @@ export function expandPages(pages, pagesIndex) {
   return expanded;
 }
 
-/** Divide the hub and the authority scores by their Euclidean norms over the pages. */
+/** Divide the hub and the authority scores by their Euclidean norms over the pages; scores
+ * that are all 0 (e.g., pages without links among them) are left at 0. */
 export function normalizePages(pages) {
   const hub = Math.sqrt([...pages.values()].reduce((s, p) => s + p.hub ** 2, 0));
   const auth = Math.sqrt([...pages.values()].reduce((s, p) => s + p.authority ** 2, 0));
-  for (const p of pages.values()) { p.hub /= hub; p.authority /= auth; }
+  for (const p of pages.values()) {
+    if (hub > 0) p.hub /= hub;
+    if (auth > 0) p.authority /= auth;
+  }
 }
 
 /** Detects when the mean change of the hub and authority scores of the pages falls below 0.01. */
@@ -288,10 +292,12 @@ export class ConvergenceDetector {
  * [Figure 22.1 of the 3rd edition] HITS: hubs and authorities for a query: on the relevant pages and their
  * neighbours, alternately set each authority to the sum of the hubs linking to it and
  * each hub to the sum of the authorities it links to, normalizing, until convergence.
- * pagesIndex maps addresses to Page objects, pagesContent addresses to their text.
+ * pagesIndex maps addresses to Page objects, pagesContent addresses to their text. When no
+ * page is relevant the loop has nothing to update and the empty set of pages is returned.
  */
 export function HITS(query, pagesIndex, pagesContent) {
   const pages = expandPages(relevantPages(query, pagesIndex, pagesContent), pagesIndex);
+  if (!pages.size) return pages;
   for (const p of pages.values()) { p.authority = 1; p.hub = 1; }
   const convergence = new ConvergenceDetector();
   while (!convergence.detect(pages)) {

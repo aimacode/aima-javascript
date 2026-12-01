@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {
   conv1D, gaussianKernel, ConvLayer1D, MaxPoolingLayer1D, BatchNormalizationLayer, DenseLayer, InputLayer,
   OutputLayer, Sigmoid, NeuralNetworkLearner, PerceptronLearner, stochasticGradientDescent, adam, backPropagation,
-  meanSquaredErrorLoss, SimpleRNNLearner, AutoencoderLearner,
+  meanSquaredErrorLoss, SimpleRNNLearner, AutoencoderLearner, Node,
 } from '../deep_learning.js';
-import { irisDataSet, errRatio, gradeLearner, mulberry32 } from '../learning.js';
+import { irisDataSet, errRatio, gradeLearner, mulberry32, DataSet } from '../learning.js';
 
 const irisNumbers = () => {
   const iris = irisDataSet();
@@ -106,4 +106,52 @@ test('edge cases: a kernel of one element, a single unit and zero inputs', () =>
   assert.ok(close(s.function(0), 0.5));
   assert.ok(close(s.derivative(0.5), 0.25));
   assert.ok(close(meanSquaredErrorLoss([1, 2], [1, 2]), 0));
+});
+
+test('network edge cases: no inputs, zero weights, constant inputs and a long kernel', () => {
+  assert.deepEqual(new Node([0.3]).weights, [0.3]);
+  // no inputs: every sigmoid unit sees 0 and outputs 1/2
+  assert.deepEqual(new DenseLayer(0, 2).forward([]), [0.5, 0.5]);
+  // zero weights: the same 1/2 everywhere, and the hidden units get equal gradients
+  const net = [new InputLayer(2), new DenseLayer(2, 2), new DenseLayer(2, 1)];
+  for (const layer of net.slice(1)) for (const node of layer.nodes) node.weights = node.weights.map(() => 0);
+  const theta = net.map((layer) => layer.nodes.map((node) => [...node.weights]));
+  const [grads] = backPropagation([[1, 2]], [[1]], theta, net, meanSquaredErrorLoss);
+  assert.deepEqual(net[2].nodes[0].value, 0.5);
+  assert.deepEqual(grads[1][0], grads[1][1]);
+  // a constant signal: the convolution with a derivative kernel is 0 away from the borders,
+  // and batch normalization maps every value to the shift beta = 0
+  assert.deepEqual(conv1D([2, 2, 2, 2, 2], [1, 0, -1]).slice(1, 4), [0, 0, 0]);
+  assert.deepEqual(new BatchNormalizationLayer(3).forward([4, 4, 4]), [[0], [0], [0]]);
+  // a kernel longer than the input: the book (Figure 21.4) does not cover it; the 'same' mode
+  // of numpy is kept, of the length of the longer of the two
+  assert.deepEqual(conv1D([1, 2], [1, 1, 1]), [1, 3, 3]);
+  assert.deepEqual(new MaxPoolingLayer1D(1, 3).forward([[1, 2]]), [[]]);
+});
+
+test('training edge cases: zero epochs and a single example', () => {
+  const one = new DataSet({ examples: [[1, 0, 1]] });
+  for (const optimizer of [stochasticGradientDescent, adam]) {
+    const fresh = () => [new InputLayer(2), new DenseLayer(2, 1, Sigmoid, mulberry32(5))];
+    const before = fresh()[1].nodes[0].weights;
+    // no epoch leaves the weights as they were
+    assert.deepEqual(optimizer(one, fresh(), meanSquaredErrorLoss, 0)[1].nodes[0].weights, before);
+    // one example is learned: the output moves towards its target 1
+    const trained = optimizer === adam ? adam(one, fresh(), meanSquaredErrorLoss, 300, undefined, undefined, 0.05)
+      : stochasticGradientDescent(one, fresh(), meanSquaredErrorLoss, 300, 1);
+    assert.ok(trained[1].forward([1, 0])[0] > 0.8);
+  }
+  // an autoencoder of one example reproduces it; with no epoch its loss is the initial one
+  const x = [[0.5, -0.5, 1]];
+  const ae = AutoencoderLearner(x, 1, { epochs: 500, lRate: 0.05, rng: mulberry32(6) });
+  assert.ok(ae.loss(x) < 1e-3);
+  const idle = AutoencoderLearner(x, 1, { epochs: 0, rng: mulberry32(6) });
+  assert.equal(idle.loss(x), AutoencoderLearner(x, 1, { epochs: 0, rng: mulberry32(6) }).loss(x));
+  assert.ok(idle.loss(x) > ae.loss(x));
+  // a recurrent network on sequences of one step, and on the empty sequence (the bias alone)
+  const seqs = [[[1]], [[0]]], ys = [1, 0];
+  const rnn = SimpleRNNLearner([seqs, ys], null, { hiddenSize: 2, epochs: 300, lRate: 0.5, rng: mulberry32(7) });
+  assert.equal(rnn.evaluate(seqs, ys), 1);
+  const untrained = SimpleRNNLearner([seqs, ys], null, { epochs: 0, rng: mulberry32(8) });
+  assert.equal(untrained.predict([]), 0.5);
 });

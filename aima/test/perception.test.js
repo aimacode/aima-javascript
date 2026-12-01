@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   arrayNormalization, convolve2d, gradientEdgeDetector, gaussianDerivativeEdgeDetector, laplacianEdgeDetector,
   sumSquaredDifference, genGrayScalePicture, genDiscs, probabilityContourDetection, groupContourDetection,
-  imageToGraph, generateEdgeWeight, Graph, poolRois, hog,
+  imageToGraph, generateEdgeWeight, Graph, poolRoi, poolRois, hog,
 } from '../perception.js';
 import { mulberry32 } from '../learning.js';
 
@@ -95,12 +95,36 @@ test('Histogram-Of-Oriented-Gradients of a vertical edge', () => {
 test('edge cases: uniform images, a single pixel and no shift', () => {
   const flat = Array.from({ length: 6 }, () => new Array(6).fill(7));
   const edges = gradientEdgeDetector(flat);
-  // away from the zero padding of the border the response is the same everywhere
-  const inner = edges.slice(1, 5).flatMap((r) => r.slice(1, 5));
-  assert.ok(inner.every((v) => close(v, inner[0])));
+  // away from the zero padding of the border there is no edge: the interior is at the bottom
+  // of the [0, 255] range, and the corner, where both differences meet the padding, at the top
+  for (const detector of [gradientEdgeDetector, laplacianEdgeDetector]) {
+    const response = detector(flat);
+    assert.ok(response.slice(1, 5).flatMap((r) => r.slice(1, 5)).every((v) => v === 0));
+  }
+  assert.equal(edges[0][0], 255);
+  // a single pixel has nothing to compare with: every detector gives 0
+  for (const detector of [gradientEdgeDetector, gaussianDerivativeEdgeDetector, laplacianEdgeDetector]) {
+    assert.deepEqual(detector([[5]]), [[0]]);
+  }
   assert.deepEqual(arrayNormalization([[3, 3], [3, 3]], 0, 255), [[0, 0], [0, 0]]);
   assert.deepEqual(convolve2d([[5]], [[1]]), [[5]]);
   const pic = genGrayScalePicture(8, 3);
   assert.deepEqual(sumSquaredDifference(pic, pic, 0), [[0, 0], 0]);
   assert.equal(sumSquaredDifference(pic, pic, 2)[1], 0);
+});
+
+test('segmentation, HOG and ROI pooling edge cases: one pixel, uniform images, no regions', () => {
+  // k-means on one pixel, or on an image of one value, keeps that value
+  assert.deepEqual(groupContourDetection([[9]], 1, mulberry32(1)), [[9]]);
+  assert.deepEqual(groupContourDetection([[4, 4], [4, 4]], 2, mulberry32(2)), [[4, 4], [4, 4]]);
+  // a uniform image has no gradient: every HOG feature is 0
+  const flat = Array.from({ length: 16 }, () => new Array(16).fill(100));
+  const features = hog(flat);
+  assert.equal(features.length, 36);
+  assert.ok(features.every((v) => v === 0));
+  // one pixel of one cell: a single histogram of 9 zero bins (no block of 2 x 2 cells fits)
+  assert.deepEqual(hog([[3]], 1), new Array(9).fill(0));
+  // a 1 x 1 feature map pooled to one value, and no region of interest at all
+  assert.deepEqual(poolRoi([[[2, 7]]], [0, 0, 1, 1], 1, 1), [[7]]);
+  assert.deepEqual(poolRois([[[2, 7]]], [], 1, 1), []);
 });

@@ -173,12 +173,15 @@ export class JointProbDist extends ProbDist {
 
 const extend = (e, v, val) => ({ ...e, [v]: val });
 
-/** ENUMERATE-JOINT-ASK [Section 12.3]: P(X | e) from a full joint distribution P. */
+/** True when the value xi of X contradicts the evidence e, which may observe X itself. */
+const contradicts = (X, xi, e) => X in e && e[X] !== xi;
+
+/** ENUMERATE-JOINT-ASK [Section 12.3]: P(X | e) from a full joint distribution P; when e
+ * observes X, every other value of X has probability 0 and the result is a point mass. */
 export function enumerateJointAsk(X, e, P) {
-  if (X in e) throw new Error('Query variable must be distinct from evidence');
   const Q = new ProbDist(X);
   const Y = P.variables.filter((v) => v !== X && !(v in e));
-  for (const xi of P.valuesOf(X)) Q.set(xi, enumerateJoint(Y, extend(e, X, xi), P));
+  for (const xi of P.valuesOf(X)) Q.set(xi, contradicts(X, xi, e) ? 0 : enumerateJoint(Y, extend(e, X, xi), P));
   return Q.normalize();
 }
 
@@ -309,6 +312,7 @@ export function readBif(text) {
   const net = new DiscreteBayesNet(), added = new Set();
   const addNode = (name) => {
     if (added.has(name)) return;
+    if (!specs.has(name) || !domains.has(name)) throw new Error(`No probability or variable block for ${name}`);
     const [parents, values, cpt] = specs.get(name);
     parents.forEach(addNode);
     net.add(new DiscreteBayesNode(name, parents, values, cpt));
@@ -376,6 +380,7 @@ export class ContinuousBayesNode {
   /** The density (or probability) of value given the continuous and discrete parent events. */
   continuousP(value, cEvent, dEvent) {
     const param = this.parameters[this.dParents.map((v) => dEvent[v]).join(',')];
+    if (!param) throw new Error(`No parameters of ${this.variable} for the discrete parents ${JSON.stringify(dEvent)}`);
     return this.type === 'c' ? gaussianProbability(param, cEvent, value) : logisticProbability(param, cEvent, value);
   }
 }
@@ -383,11 +388,14 @@ export class ContinuousBayesNode {
 // ______________________________________________________________________________
 // Exact inference
 
-/** ENUMERATION-ASK [Figure 13.11]: P(X | e) in the network bn. */
+/** ENUMERATION-ASK [Figure 13.11]: P(X | e) in the network bn; when e observes X, e
+ * extended with X = xi is contradictory for every other xi, so the result is a point mass
+ * on the observed value. */
 export function enumerationAsk(X, e, bn) {
-  if (X in e) throw new Error('Query variable must be distinct from evidence');
   const Q = new ProbDist(X);
-  for (const xi of bn.variableValues(X)) Q.set(xi, enumerateAll(bn.variables, extend(e, X, xi), bn));
+  for (const xi of bn.variableValues(X)) {
+    Q.set(xi, contradicts(X, xi, e) ? 0 : enumerateAll(bn.variables, extend(e, X, xi), bn));
+  }
   return Q.normalize();
 }
 
@@ -461,9 +469,16 @@ export function sumOut(v, factors, bn) {
   return result;
 }
 
-/** ELIMINATION-ASK [Figure 13.13]: P(X | e) by variable elimination. */
+/** ELIMINATION-ASK [Figure 13.13]: P(X | e) by variable elimination; when e observes X,
+ * the factors are built without that observation and the values of X that contradict it
+ * get probability 0, so the result is a point mass on the observed value. */
 export function eliminationAsk(X, e, bn) {
-  if (X in e) throw new Error('Query variable must be distinct from evidence');
+  if (X in e) {
+    const { [X]: observed, ...rest } = e;
+    const Q = eliminationAsk(X, rest, bn);
+    for (const xi of Q.values) if (xi !== observed) Q.set(xi, 0);
+    return Q.normalize();
+  }
   let factors = [];
   for (const v of [...bn.variables].reverse()) {
     factors.push(makeFactor(v, e, bn));
@@ -537,11 +552,12 @@ export function markovBlanketSample(X, e, bn, rng) {
   return values[values.length - 1];
 }
 
-/** GIBBS-ASK [Figure 13.19]: P(X | e) by Gibbs sampling over N sweeps. */
+/** GIBBS-ASK [Figure 13.19]: P(X | e) by Gibbs sampling over N sweeps; when e observes X,
+ * X is not in Z and keeps its observed value, so every count goes to that value. */
 export function gibbsAsk(X, e, bn, N = 1000, rng) {
-  if (X in e) throw new Error('Query variable must be distinct from evidence');
   const counts = new Map(bn.variableValues(X).map((x) => [x, 0]));
   const Z = bn.variables.filter((v) => !(v in e));
+  if (!Z.length) counts.set(e[X], N); // every variable is observed, so no state changes
   const state = { ...e };
   for (const Zi of Z) { const vals = bn.variableValues(Zi); state[Zi] = vals[Math.floor(rand(rng) * vals.length)]; }
   for (let j = 0; j < N; j++) {
@@ -603,16 +619,17 @@ export function backward(HMM, b, ev) {
 
 /**
  * FORWARD-BACKWARD [Figure 14.4]: the smoothed distributions of the state at
- * times 0, 1, ..., t given the evidence e_1, ..., e_t.
+ * times 1, ..., t given the evidence e_1, ..., e_t, as the vector sv of the figure
+ * (sv[0] is the estimate of step 1); without evidence the vector is empty.
  */
 export function forwardBackward(HMM, ev) {
   const t = ev.length, e = [null, ...ev];
-  const fv = [HMM.prior], sv = Array(t + 1);
+  const fv = [HMM.prior], sv = Array(t);
   for (let i = 1; i <= t; i++) fv.push(forward(HMM, fv[i - 1], e[i]));
   let b = HMM.prior.map(() => 1.0);
-  for (let i = t; i >= 0; i--) {
-    sv[i] = normalize(elementWiseProduct(fv[i], b));
-    if (i > 0) b = backward(HMM, b, e[i]);
+  for (let i = t; i >= 1; i--) {
+    sv[i - 1] = normalize(elementWiseProduct(fv[i], b));
+    b = backward(HMM, b, e[i]);
   }
   return sv;
 }
@@ -1127,6 +1144,8 @@ export class InformationGatheringAgent {
 
   execute(percept) {
     this.observation = this.integratePercept(percept);
+    // nothing left to observe: act at once
+    if (!this.variables.length) return this.decnet.bestAction();
     const ratios = this.vpiCostRatio(this.variables);
     let j = 0;
     ratios.forEach((r, i) => { if (r > ratios[j]) j = i; });
