@@ -3,13 +3,25 @@ import assert from 'node:assert/strict';
 import {
   mulberry32, Expr, expr, key, PropKB, ttEntails, ttTrue, plTrue, propSymbols, toCnf, eliminateImplications,
   moveNotInwards, conjuncts, disjuncts, associate, plResolution, plFcEntails, hornClausesKB, dpllSatisfiable,
+  plResolve, dpll, findPureSymbol, findUnitClause, noBranchingHeuristic,
 } from '../logic.js';
+import { BayesNet, enumerationAsk } from '../probability.js';
 import { CSP, backtrackingSearch } from '../csp.js';
 import { OneCNFWumpusAgent, WumpusEnvironment, wumpusEntailedLiterals, pit as pitAt, wumpus as wumpusAt, breeze as breezeAt, stench as stenchAt } from '../logic.js';
 
 const bools = (n) => Array.from({ length: 2 ** n }, (_, m) => Array.from({ length: n }, (_, k) => Boolean((m >> k) & 1)));
 const kbOf = (...sentences) => { const kb = new PropKB(); sentences.forEach((s) => kb.tell(expr(s))); return kb; };
 const unsat = (s) => dpllSatisfiable(s) === false;
+
+// The literals of the single resolvent of two clauses (the empty set for the empty clause)
+function resolvent(a, b) {
+  const rs = plResolve(expr(a), expr(b));
+  assert.equal(rs.length, 1);
+  return rs[0] === false ? new Set() : new Set(disjuncts(rs[0]).map(String));
+}
+
+// The clauses of the CNF of s, each as a sorted list of literals, sorted
+const clauseSet = (s) => conjuncts(toCnf(s)).map((c) => disjuncts(c).map(String).sort().join(' | ')).sort();
 
 // The models of s over the symbols syms, by enumeration
 const models = (s, syms) => bools(syms.length).filter((vs) => plTrue(expr(s), Object.fromEntries(syms.map((x, i) => [x, vs[i]]))));
@@ -44,6 +56,11 @@ test('ch07_ex1: the 32 worlds of [1,3], [2,2], [3,1]: KB entails no pit in [2,2]
   }
   assert.equal(ttEntails(expr(kb), expr('P31')), true);
   assert.equal(ttEntails(expr(kb), expr('W22')), false);
+  // as in the community answer: alpha_2 holds in 16 worlds, alpha_3 in 8, the KB in one
+  // (a pit in [3,1] only, the wumpus in [1,3])
+  assert.equal(worlds.filter((m) => plTrue(expr('~P22'), m)).length, 16);
+  assert.equal(worlds.filter((m) => plTrue(expr('W13'), m)).length, 8);
+  assert.deepEqual(kbWorlds.map((m) => Object.keys(m).filter((k) => /^[PW]/.test(k) && m[k])), [['P31', 'W13']]);
 });
 
 // 7-Logical-Agents/ex_2
@@ -173,6 +190,20 @@ test('ch07_ex9: model counts over A, B, C, D', () => {
   assert.deepEqual(sentences.map((s) => dpllCount(s, syms)), counts);
 });
 
+// 7-Logical-Agents/ex_10
+test('ch07_ex10: the 16 binary connectives, 10 of them depending on both arguments', () => {
+  const rows = [[true, true], [true, false], [false, true], [false, false]];
+  const tables = bools(4);
+  assert.equal(tables.length, 16); // as in the community answer
+  const dependsOn = (table, i) => rows.some((r, k) => table[k] !== table[rows.findIndex((q) => q.every((v, j) => (j === i ? v !== r[j] : v === r[j])))]);
+  const degenerate = tables.filter((t) => !(dependsOn(t, 0) && dependsOn(t, 1)));
+  assert.equal(degenerate.length, 6); // as in the community answer
+  assert.equal(tables.length - degenerate.length, 10); // as in the community answer
+  assert.ok(ttTrue('(A <== B) <=> (B ==> A)')); // as in the community answer
+  assert.ok(ttTrue('(A & ~B) <=> ~(A ==> B)')); // as in the community answer
+  assert.ok(ttTrue('(A ^ B) <=> ~(A <=> B)')); // as in the community answer
+});
+
 // 7-Logical-Agents/ex_11
 test('ch07_ex11: the standard logical equivalences are valid', () => {
   const table = [
@@ -182,6 +213,11 @@ test('ch07_ex11: the standard logical equivalences are valid', () => {
   ];
   for (const [l, r] of table) assert.ok(ttTrue(`(${l}) <=> (${r})`), `${l} == ${r}`);
   assert.ok(!ttTrue('(A ==> B) <=> (B ==> A)'));
+  // as in the community answer: the truth table of the distributivity of & over |, rows from TTT to FFF
+  const rows = bools(3).map((r) => r.map((v) => !v).reverse());
+  const column = (e) => rows.map(([A, B, C]) => plTrue(expr(e), { A, B, C }));
+  assert.deepEqual(column('A & (B | C)'), [true, true, true, false, false, false, false, false]);
+  assert.deepEqual(column('(A & B) | (A & C)'), column('A & (B | C)'));
 });
 
 // Valid, unsatisfiable or neither, by ttTrue and DPLL
@@ -206,6 +242,26 @@ test('ch07_ex13: valid, unsatisfiable or neither, second version', () => {
     '((Smoke & Heat) ==> Fire) <=> ((Smoke ==> Fire) | (Heat ==> Fire))', 'Big | Dumb | (Big ==> Dumb)', '(Big & Dumb) | ~Dumb'];
   assert.deepEqual(ss.map(classify), ['valid', 'neither', 'neither', 'valid', 'valid', 'valid', 'neither']);
   assert.equal(classify('Smoke & ~Smoke'), 'unsatisfiable');
+  // as in the community answer: the number of rows in which each sentence is true
+  assert.deepEqual(ss.map((x) => { const syms = propSymbols(expr(x)).map(String); return [models(x, syms).length, 2 ** syms.length]; }),
+    [[2, 2], [3, 4], [3, 4], [4, 4], [8, 8], [4, 4], [3, 4]]);
+});
+
+// 7-Logical-Agents/ex_14
+test('ch07_ex14: a CNF with one clause for each world in which the sentence is false', () => {
+  // one clause C_m, true everywhere but in m, for each world m where the sentence is false
+  const cnfFromFalseWorlds = (sentence) => {
+    const syms = propSymbols(expr(sentence)).map(String).sort();
+    return bools(syms.length).filter((vs) => !plTrue(expr(sentence), Object.fromEntries(syms.map((x, i) => [x, vs[i]]))))
+      .map((vs) => syms.map((x, i) => (vs[i] ? `~${x}` : x)).join(' | '));
+  };
+  for (const text of ['(A <=> B) | C', 'A ==> (B & ~C)', '(A ^ B) ^ C', '(A & B) | (C & ~A)']) {
+    const clauses = cnfFromFalseWorlds(text);
+    assert.equal(clauses.length, 2 ** 3 - models(text, ['A', 'B', 'C']).length);
+    assert.ok(ttTrue(`(${clauses.map((c) => `(${c})`).join(' & ')}) <=> (${text})`)); // as in the community answer
+  }
+  assert.equal(cnfFromFalseWorlds('A & ~A').length, 2); // all 2^n clauses, as in the community answer
+  assert.deepEqual(cnfFromFalseWorlds('A | ~A'), []); // empty conjunction, as in the community answer
 });
 
 const S25 = ['A <=> (B | E)', 'E ==> D', '(C & F) ==> ~B', 'E ==> B', 'B ==> F', 'B ==> C'];
@@ -217,6 +273,16 @@ test('ch07_ex15: resolution proves ~A & ~B from the clauses of exercise 7.25', (
   assert.equal(plResolution(kb, '~A & ~B'), true);
   assert.equal(ttEntails(expr(S25.map((s) => `(${s})`).join(' & ')), expr('~A & ~B')), true);
   assert.equal(ttEntails(expr(S25.map((s) => `(${s})`).join(' & ')), expr('D')), false);
+  // as in the community answer: the resolution steps
+  assert.deepEqual(clauseSet(S25.map((s) => `(${s})`).join(' & ')),
+    ['A | ~B', 'A | ~E', 'B | E | ~A', 'D | ~E', '~B | ~C | ~F', 'B | ~E', 'F | ~B', 'C | ~B'].map((c) => c.split(' | ').sort().join(' | ')).sort());
+  assert.deepEqual(resolvent('~B | F', '~C | ~F | ~B'), new Set(['~B', '~C']));
+  assert.deepEqual(resolvent('~B | ~C', '~B | C'), new Set(['~B']));
+  assert.deepEqual(resolvent('~B', '~E | B'), new Set(['~E']));
+  assert.deepEqual(resolvent('~A | B | E', '~B'), new Set(['~A', 'E']));
+  assert.deepEqual(resolvent('~A | E', '~E'), new Set(['~A']));
+  assert.deepEqual(resolvent('A | B', '~A'), new Set(['B']));
+  assert.deepEqual(resolvent('B', '~B'), new Set());
 });
 
 // 7-Logical-Agents/ex_16
@@ -279,8 +345,11 @@ test('ch07_ex20: five 3-literal clauses are always satisfiable, all eight sign p
   const pick = (k, from) => (k === 0 ? [[]] : from.flatMap((c, i) => pick(k - 1, from.slice(i + 1)).map((r) => [c, ...r])));
   for (const set of pick(5, all8)) assert.notEqual(dpllSatisfiable(set.map((c) => `(${c})`).join(' & ')), false);
   assert.equal(dpllSatisfiable(all8.map((c) => `(${c})`).join(' & ')), false);
-  // seven are still satisfiable
-  for (const set of pick(7, all8)) assert.notEqual(dpllSatisfiable(set.map((c) => `(${c})`).join(' & ')), false);
+  // seven are still satisfiable, and exactly one model is left, as in the community answer
+  for (const set of pick(7, all8)) {
+    assert.notEqual(dpllSatisfiable(set.map((c) => `(${c})`).join(' & ')), false);
+    assert.equal(models(set.map((c) => `(${c})`).join(' & '), ['A', 'B', 'C']).length, 1);
+  }
   const rng = mulberry32(20), syms = ['A', 'B', 'C', 'D', 'E'];
   for (let i = 0; i < 100; i++) {
     const clauses = Array.from({ length: 5 }, () => {
@@ -297,6 +366,39 @@ test('ch07_ex21: resolution on the 2-CNF sentence derives G', () => {
   assert.equal(plResolution(kbOf(s), 'G'), true);
   assert.equal(ttEntails(expr(s), expr('G')), true);
   assert.equal(plResolution(kbOf(s), 'C'), false);
+  // as in the community answer: the resolution chain
+  assert.deepEqual(resolvent('A | B', '~A | C'), new Set(['B', 'C']));
+  assert.deepEqual(resolvent('B | C', '~B | D'), new Set(['C', 'D']));
+  assert.deepEqual(resolvent('C | D', '~C | G'), new Set(['D', 'G']));
+  assert.deepEqual(resolvent('D | G', '~D | G'), new Set(['G']));
+  assert.deepEqual(resolvent('G', '~G'), new Set());
+  // and 2n^2 + 1 semantically distinct clauses of two literals on n symbols
+  for (const n of [1, 2, 3]) {
+    const names = Array.from({ length: n }, (_, i) => `X${i}`), literals = [...names, ...names.map((x) => `~${x}`)];
+    const tables = new Set();
+    for (const a of literals) for (const b of literals) {
+      tables.add(bools(n).map((vs) => plTrue(expr(`${a} | ${b}`), Object.fromEntries(names.map((x, i) => [x, vs[i]])))).join());
+    }
+    assert.equal(tables.size, 2 * n * n + 1);
+  }
+});
+
+// 7-Logical-Agents/ex_22
+test('ch07_ex22: resolving on two complementary pairs, and a clause with itself', () => {
+  // two complementary pairs: every resolvent is a tautology, as in the community answer
+  const resolvents = plResolve(expr('P | Q | R'), expr('~P | ~Q | S'));
+  assert.ok(resolvents.length === 2 && resolvents.every((r) => ttTrue(r)));
+  // one complementary pair: a single resolvent
+  assert.equal(plResolve(expr('P | R'), expr('~P | S')).length, 1);
+  // a clause resolved with itself gives back the clause itself, as in the community answer
+  for (const clause of ['P | ~P', 'P | ~P | Q', 'P | ~P | ~Q']) {
+    const c = expr(clause);
+    for (const r of plResolve(c, c)) {
+      assert.deepEqual(new Set(disjuncts(r).map(String)), new Set(disjuncts(c).map(String)));
+      assert.ok(ttTrue(r)); // never ~P | ~Q, and equivalent to True
+    }
+  }
+  assert.deepEqual(plResolve(expr('~P | ~Q'), expr('~P | ~Q')), []);
 });
 
 // 7-Logical-Agents/ex_23
@@ -351,6 +453,13 @@ test('ch07_ex24: DNF conversion and satisfiability of A ==> B, B ==> C, C ==> ~A
   assert.notEqual(m, false);
   assert.equal(m.A, false);
   assert.notEqual(dpllSatisfiable(s), false);
+  // as in the community answer: 8 terms, 4 of them consistent, the first one returned
+  const terms = disjuncts(toDnf(s));
+  assert.equal(terms.length, 8);
+  assert.equal(terms.filter((t) => dnfSatisfiable(t) !== false).length, 4);
+  assert.deepEqual(m, { A: false, B: true, C: true });
+  const ms = models(s, ['A', 'B', 'C']);
+  assert.ok(ms.length === 3 && ms.every(([A]) => !A));
 });
 
 function clausalForm(ss) {
@@ -363,10 +472,47 @@ function clausalForm(ss) {
 }
 
 // 7-Logical-Agents/ex_25
-test('ch07_ex25: the clausal form of S1-S6 and a DPLL model', () => clausalForm(S25));
+test('ch07_ex25: the clausal form of S1-S6 and a DPLL model', () => {
+  clausalForm(S25);
+  // as in the community answer: 8 clauses, every model has A, B, E false, and DPLL finds
+  // A = B = E = false, D = true
+  const kb = S25.map((s) => `(${s})`).join(' & ');
+  assert.equal(conjuncts(toCnf(kb)).length, 8);
+  assert.ok(ttEntails(expr(kb), expr('~A & ~B & ~E')));
+  const model = dpllSatisfiable(kb);
+  assert.ok(['A', 'B', 'E'].every((x) => model[x] === false) && model.D === true);
+});
 
 // 7-Logical-Agents/ex_26
-test('ch07_ex26: the clausal form of S1-S6, second version, and a DPLL model', () => clausalForm(S26));
+test('ch07_ex26: the clausal form of S1-S6, second version, and a DPLL model', () => {
+  clausalForm(S26);
+  // as in the community answer: the calls of DPLL, branching on the symbols in alphabetical order; the
+  // procedure of logic.js, with a record of the model of each call
+  const calls = [];
+  const traced = (clauses, syms, model) => {
+    calls.push(Object.keys(model).sort().map((k) => (model[k] ? '' : '~') + k).join(''));
+    const unknown = [];
+    for (const c of clauses) {
+      const v = plTrue(c, model);
+      if (v === false) return false;
+      if (v === null) unknown.push(c);
+    }
+    if (!unknown.length) return model;
+    let [P, value] = findPureSymbol(syms, unknown);
+    if (!P) [P, value] = findUnitClause(clauses, model);
+    const rest = syms.filter((x) => String(x) !== String(P));
+    if (P) return traced(clauses, rest, { ...model, [String(P)]: value });
+    [P, value] = noBranchingHeuristic(syms, unknown);
+    return traced(clauses, syms.slice(1), { ...model, [String(P)]: value }) || traced(clauses, syms.slice(1), { ...model, [String(P)]: !value });
+  };
+  const sentence = expr(S26.map((x) => `(${x})`).join(' & '));
+  const syms = propSymbols(sentence).sort((a, b) => String(a).localeCompare(String(b)));
+  const model = traced(conjuncts(toCnf(sentence)), syms, {});
+  assert.deepEqual(calls, ['', 'D', 'AD', 'ABD', 'ABCD', 'ABCD~F', 'AB~CD', 'AB~CDE', 'A~BD', 'A~BDF',
+    'A~B~CDF', 'A~B~CDEF', '~AD', '~AD~E', '~A~CD~E']);
+  assert.deepEqual(model, { D: true, A: false, E: false, C: false });
+  assert.deepEqual(dpll(conjuncts(toCnf(sentence)), syms, {}), model);
+});
 
 // 7-Logical-Agents/ex_27
 test('ch07_ex27: random 4-CNF is satisfiable at least as often as 3-CNF with the same n and m', () => {
@@ -404,6 +550,17 @@ test('ch07_ex28: the k-of-n encoding has C(n, k) models and DPLL proves a minesw
   assert.equal(dpllSatisfiable(`${kb} & X23`), false);
   assert.notEqual(dpllSatisfiable(`${kb} & X21`), false);
   assert.notEqual(dpllSatisfiable(`${kb} & ~X21`), false);
+  // C(n, k+1) + C(n, k-1) clauses: 4 for a corner showing 2, at most 112 for 8 neighbors,
+  // as in the community answer
+  assert.equal(exactly(2, ['X0', 'X1', 'X2']).length, 4);
+  const names = Array.from({ length: 8 }, (_, i) => `X${i}`), counts = [...Array(9).keys()].map((k) => exactly(k, names).length);
+  assert.equal(Math.max(...counts), 112);
+  assert.equal(counts[4], 112);
+  // a row of five squares: X1 and X3 were probed and both show 1
+  const row = ['~X1', '~X3', ...exactly(1, ['X2']), ...exactly(1, ['X2', 'X4'])].join(' & ');
+  assert.equal(dpllSatisfiable(`${row} & X4`), false); // X4 is safe
+  assert.equal(dpllSatisfiable(`${row} & ~X2`), false); // X2 has a mine
+  assert.ok(dpllSatisfiable(`${row} & X5`) !== false && dpllSatisfiable(`${row} & ~X5`) !== false);
 });
 
 // 7-Logical-Agents/ex_30
@@ -421,6 +578,55 @@ test('ch07_ex33: the successor-state axiom proves that a keeps the agent in ~S',
   assert.equal(ttEntails(new Expr('&', ...kb.clauses), expr('~S1')), true);
   const flip = kbOf('S1 <=> ((S0 & A0) | (~S0 & B0))', '(A0 | B0) & ~(A0 & B0)', '~S0', 'B0');
   assert.equal(plResolution(flip, 'S1'), true);
+  // as in the community answer: the five clauses of the axiom (plus a valid one), and the refutation
+  assert.deepEqual(clauseSet('S1 <=> ((S0 & A0) | (~S0 & B0))'),
+    ['~S0 | ~A0 | S1', 'S0 | ~B0 | S1', '~S1 | S0 | B0', '~S1 | ~S0 | A0', '~S1 | A0 | B0', '~S1 | S0 | ~S0']
+      .map((c) => c.split(' | ').sort().join(' | ')).sort());
+  assert.deepEqual(resolvent('S1', '~S1 | S0 | B0'), new Set(['S0', 'B0']));
+  assert.deepEqual(resolvent('S0 | B0', '~S0'), new Set(['B0']));
+  assert.deepEqual(resolvent('B0', '~A0 | ~B0'), new Set(['~A0']));
+  assert.deepEqual(resolvent('~A0', 'A0'), new Set());
+});
+
+// 7-Logical-Agents/ex_31
+test('ch07_ex31: the successor-state axiom of Locked', () => {
+  // as in the community answer: Locked^1 <=> Lock^0 | (Locked^0 & ~Unlock^0)
+  const axiom = '(Locked1 <=> (Lock0 | (Locked0 & ~Unlock0)))';
+  assert.ok(ttEntails(expr(`${axiom} & Lock0 & ~Unlock0`), expr('Locked1')));
+  assert.ok(ttEntails(expr(`${axiom} & Unlock0 & ~Lock0`), expr('~Locked1')));
+  assert.ok(ttEntails(expr(`${axiom} & Locked0 & ~Lock0 & ~Unlock0`), expr('Locked1')));
+  assert.ok(ttEntails(expr(`${axiom} & ~Locked0 & ~Lock0 & ~Unlock0`), expr('~Locked1')));
+});
+
+// 7-Logical-Agents/ex_32
+test('ch07_ex32: after a breeze in [1,1] the agent should climb out', () => {
+  // as in the community answer: after a breeze in [1,1], P(pit in [2,1]) = 0.2 / (1 - 0.8^2) = 5/9,
+  // and moving there is worth at most 4/9 * 1000 - 5/9 * 1000, against -1 for climbing out
+  const net = new BayesNet([['P12', '', 0.2], ['P21', '', 0.2],
+    ['B11', 'P12 P21', new Map([[[true, true], 1], [[true, false], 1], [[false, true], 1], [[false, false], 0]])]]);
+  const p = enumerationAsk('P21', { B11: true }, net).get(true);
+  assert.ok(Math.abs(p - 5 / 9) < 1e-12);
+  assert.ok((1 - p) * 1000 - p * 1000 < -1);
+});
+
+// 7-Logical-Agents/ex_34
+test('ch07_ex34: the orientation axioms keep exactly one orientation true', () => {
+  // as in the community answer: the orientation axioms keep exactly one orientation true
+  const dirs = ['East', 'North', 'West', 'South']; // counterclockwise
+  const axioms = dirs.map((d, i) => {
+    const rightOf = dirs[(i + 1) % 4], leftOf = dirs[(i + 3) % 4]; // turning right from North gives East
+    return `(Facing${d}1 <=> ((Facing${d}0 & ~TurnLeft0 & ~TurnRight0) | (Facing${rightOf}0 & TurnRight0) | (Facing${leftOf}0 & TurnLeft0)))`;
+  });
+  const exactlyOne = (t) => {
+    const syms = dirs.map((d) => `Facing${d}${t}`), pairs = [];
+    syms.forEach((a, i) => syms.slice(i + 1).forEach((b) => pairs.push(`~(${a} & ${b})`)));
+    return `(${syms.join(' | ')}) & ${pairs.join(' & ')}`;
+  };
+  const kb = [...axioms, exactlyOne(0), '~(TurnLeft0 & TurnRight0)'].join(' & ');
+  assert.ok(ttEntails(expr(kb), expr(exactlyOne(1))));
+  assert.ok(ttEntails(expr(`${kb} & FacingNorth0 & TurnLeft0`), expr('FacingWest1')));
+  assert.ok(ttEntails(expr(`${kb} & FacingNorth0 & TurnRight0`), expr('FacingEast1')));
+  assert.ok(ttEntails(expr(`${kb} & FacingSouth0 & ~TurnLeft0 & ~TurnRight0`), expr('FacingSouth1')));
 });
 
 // What the whole history of percepts of the agent entails: the literals of every perceived square
