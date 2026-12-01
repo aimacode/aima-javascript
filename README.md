@@ -16,7 +16,7 @@ Each module can then be imported directly, e.g., `import { astarSearch } from '.
 
 ## Index of algorithms
 
-One row per algorithm, in the order of the book, with the same rows in every [aimacode](https://github.com/aimacode) repository. Figure is the figure of the 4th edition, or "(3e)" after the figure of an algorithm whose pseudocode is only in the 3rd edition; § gives the section of the 4th edition for an algorithm described in the text, and — marks an algorithm that is not in the book. The names link to the pseudocode in [aima-pseudocode](https://github.com/aimacode/aima-pseudocode).
+The table has one row per algorithm, in the order of the book, and the same rows in all the [aimacode](https://github.com/aimacode) repositories. The column Figure gives the figure of the 4th edition or, followed by "(3e)", the one of the 3rd edition when the pseudocode of the algorithm is only there; § gives the section of the 4th edition of an algorithm described in the text, and — marks an algorithm that is not in the book. The names link to the pseudocode in [aima-pseudocode](https://github.com/aimacode/aima-pseudocode).
 
 | Figure | Name (in 4th edition) | Code | Tests |
 |:------:|:----------------------|:-----|:------|
@@ -264,7 +264,7 @@ One row per algorithm, in the order of the book, with the same rows in every [ai
 
 ### Exercises
 
-The exercises of [aima-exercises](https://aimacode.github.io/aima-exercises/) that a program can check, with the same tests in every repository; the chapters are those of the 3rd edition, as on that site.
+This table lists the exercises of [aima-exercises](https://aimacode.github.io/aima-exercises/) whose answer a program can check, with the same tests in all the repositories; the chapters are those of the 3rd edition, as on that site.
 
 | Chapter | Exercises | Tests |
 |:--------|:----------|:------|
@@ -305,8 +305,7 @@ Some Javascript visualizations that I admire, and would like to see similar kind
 
 ## Contributing
 
-Every pull request to the library must pass `npm test` (the CI runs it on Node 22); open one pull request per change.
-The visualizations have their own guide in [the wiki](https://github.com/aimacode/aima-javascript/wiki/How-to-Contribute), and [CONTRIBUTING.md](CONTRIBUTING.md) sums up both.
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Authors
 

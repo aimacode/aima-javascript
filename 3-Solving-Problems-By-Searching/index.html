@@ -56,7 +56,7 @@
             <li><a href="#uniform-cost-search">Uniform Cost Search</a></li>
             <li><a href="#depth-limited-search">Depth Limited Search</a></li>
             <li><a href="#iterative-deepening">Iterative Deepening Depth-First Search</a></li>
-            <li><a href="#depth-memory">Why limit the depth?</a></li>
+            <li><a href="#depth-memory">Memory of Iterative Deepening</a></li>
             <li><a href="#bi-directional-bfs">Bi-directional BFS</a></li>
             <li><a href="#aStarSearchBox">A Star Search</a></li>
             <li><a href="#aStarHeuristics">Choice of heuristic and contours</a></li>
@@ -403,9 +403,9 @@
 
       <div class="row">
         <div class="col-md-6">
-          <h3 id="depth-memory">Why limit the depth?</h3>
+          <h3 id="depth-memory">Memory of Iterative Deepening</h3>
           <p>
-            Breadth First Search keeps the whole frontier in memory, and on a tree with branching factor b the frontier at depth d holds up to b<sup>d</sup> nodes. Depth Limited Search only keeps the path to the current node and the children of that path not visited yet, about b·d nodes. Iterative Deepening pays for this by visiting the shallow nodes again at every new limit, but it still finds the shallowest goal, as Breadth First Search does.
+            Breadth First Search keeps the whole frontier in memory, and on a tree with branching factor b the frontier at depth d holds up to b<sup>d</sup> nodes. Depth Limited Search only keeps the path to the current node and the children of that path not visited yet, about b·d nodes. The price of Iterative Deepening, which runs Depth Limited Search with growing limits, is that the shallow nodes are visited again at every new limit; however, like Breadth First Search, it still finds the shallowest goal.
           </p>
           <p>
             The diagram below runs both searches on a tree with branching factor 3 and depth 5, rooted in the middle, until they reach the same goal (the dark node on the outer ring). Each step visits one node; the chart below the trees shows how many nodes each search holds in memory at each step. Use the restart button to choose another goal.
@@ -586,10 +586,10 @@
         <div class="col-md-6">
           <h3 id="aStarHeuristics">Choice of heuristic and contours</h3>
           <p>
-            The better the heuristic estimates the cost to the goal, the fewer nodes A* expands. The diagram below searches a grid from the dark cell on the left to the one on the right, moving one cell at a time at cost 1, with h(n) a multiple of the Manhattan distance to the goal: 0 (which gives Uniform Cost Search), one half, and the whole distance are admissible; twice the distance is not, and A* may then return a path longer than the shortest one.
+            The better the heuristic estimates the cost to the goal, the fewer nodes A* (usually) expands. The diagram below searches a grid from the dark cell on the left to the one on the right, moving one cell at a time at cost 1, with h(n) a multiple of the Manhattan distance to the goal: 0 (which gives Uniform Cost Search), one half, and the whole distance are admissible; twice the distance is not, and A* may then return a path longer than the shortest one.
           </p>
           <p>
-            The expanded cells are colored by f(n) = g(n) + h(n), darker for larger f, and the lines are the contours between bands of f five units wide. With an admissible (and consistent) heuristic A* expands the nodes in order of nondecreasing f, so it fills one band before the next; the better the heuristic, the more the bands stretch toward the goal. Move the slider to replay the search.
+            The expanded cells are colored by f(n) = g(n) + h(n), darker for larger f, and the lines are the contours between bands of f five units wide. With an admissible (and consistent) heuristic A* expands the nodes in order of nondecreasing f, so it fills one band before the next, and with a more accurate heuristic the bands stretch further toward the goal. Move the slider to replay the search.
           </p>
         </div>
       </div>
