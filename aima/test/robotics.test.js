@@ -52,3 +52,11 @@ test('POWERS-OF-2 yields 1, 2, 4, 8, ...', () => {
   for (const p of gen) { if (first.length === 11) break; first.push(p); }
   assert.deepEqual(first, [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024]);
 });
+
+test('edge cases: a one-cell map and a single particle', () => {
+  const tiny = new MCLmap([[0]]);
+  assert.deepEqual([0, 1, 2, 3].map((j) => tiny.rayCast(j, [0, 0, 0])), [1, 1, 1, 1]);
+  const S = monteCarloLocalization({ v: [0, 0], w: 0 }, [1, 1, 1, 1], 1, PMotionSample, PSensor, tiny, undefined, mulberry32(3));
+  assert.deepEqual(S, [[0, 0, S[0][2]]]);
+  assert.equal(new MCLmap([[1, 1]]).empty.length, 0);
+});

@@ -7,7 +7,8 @@ const rows = (img) => img.length, cols = (img) => img[0].length;
 /** Rescale the values of an array (or an image) linearly to the range [min, max]. */
 export function arrayNormalization(array, rangeMin, rangeMax) {
   const flat = array.flat(), lo = Math.min(...flat), hi = Math.max(...flat) - lo;
-  const f = (v) => ((v - lo) * (rangeMax - rangeMin)) / hi + rangeMin;
+  // a constant array has no range: every value goes to rangeMin
+  const f = (v) => (hi === 0 ? rangeMin : ((v - lo) * (rangeMax - rangeMin)) / hi + rangeMin);
   return array.map((v) => (Array.isArray(v) ? v.map(f) : f(v)));
 }
 
@@ -100,7 +101,8 @@ export function sumSquaredDifference(pic1, pic2, maxShift = 30) {
   const H = rows(pic1), W = cols(pic1);
   let best = [Infinity, Infinity], minSsd = Infinity;
   const mod = (a, n) => ((a % n) + n) % n;
-  for (let dx = -maxShift; dx <= maxShift; dx++) for (let dy = -maxShift; dy <= maxShift; dy++) {
+  // 0 - maxShift, not -maxShift: no shift is [0, 0] and not [-0, -0]
+  for (let dx = 0 - maxShift; dx <= maxShift; dx++) for (let dy = 0 - maxShift; dy <= maxShift; dy++) {
     let ssd = 0;
     for (let i = 0; i < H; i++) for (let j = 0; j < W; j++) ssd += (pic1[i][j] - pic2[mod(i - dx, H)][mod(j - dy, W)]) ** 2;
     if (ssd < minSsd) { minSsd = ssd; best = [dx, dy]; }

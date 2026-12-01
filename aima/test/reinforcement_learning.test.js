@@ -93,3 +93,35 @@ test('SARSA-Agent learns on-policy values in a corridor', () => {
   assert.ok(Math.abs(agent.q(2, 1) - (-0.04 + 0.9)) < 0.01);
   assert.ok(Math.abs(agent.q(1, 1) - (-0.04 + 0.9 * (-0.04 + 0.9))) < 0.02);
 });
+
+test('edge cases: a start in a terminal state, empty trials, a zero step size, k = 0 and one state', () => {
+  // starting on the +1 square the trial ends at once and every agent only sees that reward
+  const atGoal = new GridMDP([[-0.04, +1]], [[1, 0]], [1, 0]);
+  const pi = new Map([['0,0', EAST], ['1,0', null]]);
+  const q = new QLearningAgent(atGoal, 2, 2);
+  runSingleTrial(q, atGoal, mulberry32(1));
+  assert.equal(q.q([1, 0], null), 1);
+  assert.equal(q.Nsa.size, 0);
+  const due = new PassiveDUEAgent(pi, atGoal);
+  runSingleTrial(due, atGoal, mulberry32(1));
+  assert.deepEqual([...due.estimateU()], [['1,0', 1]]);
+  // no trial: nothing to estimate; an unfinished trial cannot be estimated
+  assert.equal(new PassiveDUEAgent(pi, atGoal).estimateU().size, 0);
+  const running = new PassiveDUEAgent(pi, atGoal);
+  running.program([[0, 0], -0.04]);
+  assert.throws(() => running.estimateU());
+  // a step size of zero leaves the utilities at the first rewards seen
+  const td = new PassiveTDAgent(pi, atGoal, () => 0);
+  atGoal.init = [0, 0];
+  for (let i = 0; i < 5; i++) runSingleTrial(td, atGoal, mulberry32(i));
+  assert.equal(td.U.get('0,0'), -0.04);
+  // no sweep of policy evaluation leaves the utilities, a lone terminal state is worth its reward
+  const U0 = new Map([['0,0', 0], ['1,0', 0]]);
+  assert.deepEqual(policyEvaluation(pi, new Map(U0), atGoal, 0), U0);
+  const lone = new MDP({ init: 's', actlist: ['go'], terminals: ['s'], states: ['s'], reward: [['s', 5]],
+    transitions: () => [] });
+  assert.equal(valueIteration(lone).get('s'), 5);
+  // with Ne = 0 the agent exploits at once: on ties the first action is taken
+  const greedyAgent = new QLearningAgent(atGoal, 0, 2);
+  assert.equal(greedyAgent.explore([0, 0]), atGoal.actlist[0]);
+});

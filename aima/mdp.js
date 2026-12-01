@@ -41,8 +41,9 @@ export class MDP {
   /** The reward of a state. */
   R(state) { return this.reward instanceof Map ? this.reward.get(state) : this.reward[state]; }
 
-  /** The list of [probability, next state] pairs for an action in a state. */
-  T(state, action) { return this.transitions[state][action]; }
+  /** The list of [probability, next state] pairs for an action in a state; the null action of a
+   * terminal state stays in place with probability 0. */
+  T(state, action) { return action === null || action === undefined ? [[0, state]] : this.transitions[state][action]; }
 
   /** The actions of a state: [null] in a terminal state. */
   actions(state) {
@@ -62,7 +63,8 @@ export const turnLeft = (h) => turnHeading(h, 1);
 
 /**
  * A grid MDP as in Figure 17.1: grid is a list of rows of rewards, top row
- * first, with null for an obstacle; a state is the string "x,y" with row 0 at the bottom.
+ * first, with null for an obstacle (a reward of 0 is a state like any other); a state is the
+ * string "x,y" with row 0 at the bottom.
  */
 export class GridMDP extends MDP {
   constructor(grid, terminals, init = [0, 0], gamma = 0.9) {
@@ -70,7 +72,7 @@ export class GridMDP extends MDP {
     const reward = new Map(), states = [];
     for (let x = 0; x < rows[0].length; x++) {
       for (let y = 0; y < rows.length; y++) {
-        if (rows[y][x] !== null && rows[y][x] !== 0) { states.push(`${x},${y}`); reward.set(`${x},${y}`, rows[y][x]); }
+        if (rows[y][x] !== null) { states.push(`${x},${y}`); reward.set(`${x},${y}`, rows[y][x]); }
       }
     }
     super(`${init[0]},${init[1]}`, orientations, terminals.map(([x, y]) => `${x},${y}`), {}, reward, states, gamma);
@@ -179,21 +181,24 @@ export function bestPolicy(mdp, U) {
   return new Map([...mdp.states].map((s) => [s, bestAction(mdp, s, U)]));
 }
 
-/** Policy iteration [Figure 17.9]; rng chooses the initial random policy. */
-export function policyIteration(mdp, rng = Math.random) {
+/** Policy iteration [Figure 17.9]; rng chooses the initial random policy. The evaluation is
+ * approximate (k sweeps at a time), so the policy is returned once it is unchanged and its
+ * utilities have also settled, within epsilon. */
+export function policyIteration(mdp, rng = Math.random, epsilon = 1e-6) {
   let U = new Map([...mdp.states].map((s) => [s, 0]));
   const pi = new Map([...mdp.states].map((s) => {
     const acts = mdp.actions(s);
     return [s, acts[Math.floor(rng() * acts.length)]];
   }));
   for (;;) {
+    const previous = new Map(U);
     U = policyEvaluation(pi, U, mdp);
     let unchanged = true;
     for (const s of mdp.states) {
       const a = bestAction(mdp, s, U);
       if (a !== pi.get(s)) { pi.set(s, a); unchanged = false; }
     }
-    if (unchanged) return pi;
+    if (unchanged && [...mdp.states].every((s) => Math.abs(U.get(s) - previous.get(s)) <= epsilon)) return pi;
   }
 }
 
@@ -326,7 +331,7 @@ export function updateBelief(pomdp, belief, action, observation) {
  * belief-state expectimax to the given depth; returns the best action.
  */
 export function pomdpLookahead(pomdp, belief, depth) {
-  const utility = (b, d) => (d === 0 ? 0 : Math.max(...pomdp.actions.map((a) => q(b, a, d))));
+  const utility = (b, d) => (d <= 0 ? 0 : Math.max(...pomdp.actions.map((a) => q(b, a, d))));
   const q = (b, action, d) => {
     const a = Number(action), n = b.length, E = pomdp.eProb[a];
     let reward = 0;

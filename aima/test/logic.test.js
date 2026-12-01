@@ -399,3 +399,28 @@ test('subsumption (Section 9.5.6)', () => {
   assert.ok(!folResolution(west, expr('Criminal(Nono)'), false, 5000, true));
   assert.equal(key(1), '#number:1');
 });
+
+test('edge cases: truth constants, empty KBs, single symbols and unsatisfiable sentences', () => {
+  assert.equal(ttEntails(expr('False'), expr('True')), true);
+  assert.equal(ttEntails(expr('True'), expr('False')), false);
+  assert.equal(ttEntails(expr('False'), expr('A & ~A')), true);
+  assert.equal(plTrue(expr('True | A')), true);
+  assert.deepEqual(propSymbols(expr('True & A')).map(String), ['A']);
+  assert.ok(ttTrue('A | ~A') && !ttTrue('A'));
+  assert.equal(plResolution(new PropKB(), 'A | ~A'), true);
+  assert.equal(plResolution(new PropKB(), 'A'), false);
+  assert.equal(plResolution(new PropKB(expr('A')), 'A'), true);
+  assert.equal(plResolution(new PropKB(expr('False')), 'B'), true);
+  assert.equal(dpllSatisfiable('A & ~A'), false);
+  assert.deepEqual(dpllSatisfiable('A'), { A: true });
+  assert.equal(cdclSatisfiable(expr('A & ~A')), false);
+  const kb = new PropDefiniteKB();
+  assert.equal(plFcEntails(kb, expr('Q')), false);
+  kb.tell(expr('Q'));
+  assert.equal(plFcEntails(kb, expr('Q')), true);
+  assert.equal([...folBcAsk(new FolKB([]), expr('P(x)'))].length, 0);
+  assert.equal([...folFcAsk(new FolKB([]), expr('P(x)'))].length, 0);
+  assert.equal(unify(expr('P(x)'), expr('Q(x)'), {}), null);
+  // factoring of the input clauses: the barber clauses are refuted
+  assert.ok(folResolution([expr('S(Sk, v) | S(v, v)')], expr('S(w, w) & S(Sk, w)')));
+});

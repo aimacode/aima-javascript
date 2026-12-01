@@ -441,6 +441,7 @@ export function treeCspSolver(csp) {
   for (const Xj of X.slice(1).reverse()) {
     if (!makeArcConsistent(parent[Xj], Xj, csp).length) return null;
   }
+  if (!csp.currDomains[root].length) return null;
   const assignment = { [root]: csp.currDomains[root][0] };
   for (const Xi of X.slice(1)) {
     assignment[Xi] = assignValue(parent[Xi], Xi, csp, assignment);
@@ -874,7 +875,7 @@ export class ACSearchSolver {
 
 /** Solve an n-ary CSP with GAC and domain splitting (null if it has no solution). */
 export function acSolver(csp, arcHeuristic = satUp) {
-  return new ACSolver(csp).domainSplitting(null, null, arcHeuristic);
+  return new ACSolver(csp).domainSplitting(null, null, arcHeuristic) || null;
 }
 
 /** Depth-first tree search (a private copy of the one of search.js). */

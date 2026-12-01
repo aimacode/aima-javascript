@@ -101,3 +101,41 @@ test('alternatingOffersBargaining', () => {
   assert.ok(a > b);
   close(a + b, 1);
 });
+
+test('edge cases: one strategy, ties, 1 x 1 games, one player, empty elections and auctions', () => {
+  // a single strategy dominates vacuously; equal rows dominate only weakly or not at all
+  assert.equal(dominantStrategy([[3, 1]]), 0);
+  assert.equal(dominantStrategy([[1, 1], [1, 0]]), null);
+  assert.equal(dominantStrategy([[1, 1], [1, 0]], false), 0);
+  assert.equal(dominantStrategy([[1, 1], [1, 1]], false), null);
+  assert.deepEqual(iteratedDominance([[5]], [[2]]), [[0], [0]]);
+  // with constant payoffs every profile is an equilibrium
+  assert.deepEqual(pureNashEquilibria([[0, 0], [0, 0]], [[0, 0], [0, 0]]), [[0, 0], [0, 1], [1, 0], [1, 1]]);
+  let [value, row, col] = solveZeroSumGame([[-4]]);
+  close(value, -4);
+  closeAll(row, [1]);
+  closeAll(col, [1]);
+  [value] = solveZeroSumGame([[0, 0], [0, 0]]);
+  close(value, 0);
+  // a single player gets the value of the grand coalition, which is its only core allocation
+  close(shapleyValue([1], (c) => (c.size ? 7 : 0)).get(1), 7);
+  assert.ok(isInCore([1], (c) => (c.size ? 7 : 0), new Map([[1, 7]])));
+  assert.ok(!isInCore([1], (c) => (c.size ? 7 : 0), new Map([[1, 6]])));
+  // one ballot decides every rule; no ballot elects nobody
+  for (const rule of [pluralityWinner, bordaWinner, condorcetWinner]) {
+    assert.equal(rule([['b', 'a', 'c']]), 'b');
+    assert.equal(rule([]), null);
+  }
+  // a tie for plurality goes to the candidate counted first, a two-way split has no Condorcet winner
+  assert.equal(pluralityWinner([['a', 'b'], ['b', 'a']]), 'a');
+  assert.equal(condorcetWinner([['a', 'b'], ['b', 'a']]), null);
+  // a lone bidder pays its own bid, equal top bids make the price that bid, no bid sells nothing
+  assert.deepEqual(vickreyAuction(new Map([['a', 4]])), ['a', 4]);
+  assert.deepEqual(vickreyAuction(new Map([['a', 6], ['b', 6], ['c', 1]])), ['a', 6]);
+  assert.deepEqual(vickreyAuction(new Map()), [null, null]);
+  assert.equal(contractNet([], ['painter'], () => 1).size, 0);
+  assert.deepEqual([...contractNet(['paint'], ['x', 'y'], () => 3)], [['paint', ['x', 3]]]);
+  // a fully patient proposer facing an impatient one takes everything
+  closeAll(alternatingOffersBargaining(1, 0), [1, 0]);
+  closeAll(alternatingOffersBargaining(0, 1), [0, 1]);
+});

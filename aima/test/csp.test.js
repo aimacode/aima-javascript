@@ -291,3 +291,38 @@ test('Kakuro puzzles', () => {
   assert.equal(k2.variables.size, 8);
   assert.equal(k2.constraints.length, 12);
 });
+
+test('edge cases: no variables, one variable, empty domains, step limits and unsolvable sizes', () => {
+  const none = new CSP([], {}, {}, differentValuesConstraint);
+  assert.deepEqual(backtrackingSearch(none), {});
+  assert.deepEqual(minConflicts(none, 1), {});
+  const one = (domain) => new CSP(null, { A: domain }, { A: [] }, differentValuesConstraint);
+  assert.deepEqual(backtrackingSearch(one([7, 8])), { A: 7 });
+  assert.equal(backtrackingSearch(one([])), null);
+  assert.deepEqual(treeCspSolver(one([7])), { A: 7 });
+  assert.equal(treeCspSolver(one([])), null);
+  assert.deepEqual(lcv('A', {}, one([7])), [7]);
+  assert.ok(AC3(one([7]))[0]);
+  // no step allowed: min-conflicts gives up even on a problem without constraints
+  assert.equal(minConflicts(one([7]), 0), null);
+  assert.deepEqual(minConflicts(one([7]), 1), { A: 7 });
+  // one queen fits, two and three do not
+  assert.deepEqual(backtrackingSearch(new NQueensCSP(1)), { 0: 0 });
+  assert.equal(backtrackingSearch(new NQueensCSP(2)), null);
+  assert.equal(backtrackingSearch(new NQueensCSP(3), mrv, lcv, forwardChecking), null);
+  // a single colour suffices for a map without borders
+  const islands = MapColoringCSP(['R'], 'A: ; B: ');
+  assert.deepEqual(backtrackingSearch(islands, undefined, undefined, mac), { A: 'R', B: 'R' });
+  // an already solved Sudoku: AC3 changes nothing and every cell is inferred
+  const solved = new Sudoku(easy1);
+  AC3(solved);
+  const grid = solved.variables.map((c) => solved.currDomains[c][0]).join('');
+  const again = new Sudoku(grid);
+  assert.ok(AC3(again)[0]);
+  assert.equal(Object.keys(again.inferAssignment()).length, 81);
+  assert.throws(() => new Sudoku('123'));
+  // n-ary: a single variable with a unary constraint, and an empty domain
+  assert.deepEqual(acSolver(new NaryCSP({ a: [1, 2, 3] }, [new Constraint(['a'], isConstraint(2))])), { a: 2 });
+  assert.equal(acSolver(new NaryCSP({ a: [1, 2, 3] }, [new Constraint(['a'], isConstraint(4))])), null);
+  assert.equal(acSearchSolver(new NaryCSP({ a: [] }, [new Constraint(['a'], isConstraint(4))])), null);
+});

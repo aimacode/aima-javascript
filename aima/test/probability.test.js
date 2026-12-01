@@ -275,3 +275,70 @@ test('InformationGatheringAgent requests information worth its cost (Figure 16.9
   assert.equal(agent.execute([true]), 'drill');
   assert.equal(agent.vpi(agent.variables[0]), 0);
 });
+
+test('edge cases: a single variable, deterministic CPTs and evidence equal to the query', () => {
+  const one = new BayesNet([['A', '', 0.3]]);
+  close(enumerationAsk('A', {}, one).get(true), 0.3);
+  close(eliminationAsk('A', {}, one).get(true), 0.3);
+  assert.throws(() => enumerationAsk('A', { A: true }, one));
+  assert.throws(() => eliminationAsk('A', { A: true }, one));
+  assert.throws(() => gibbsAsk('A', { A: true }, one, 10, new RNG(1)));
+  const det = new BayesNet([['A', '', 1], ['B', 'A', { T: 0, F: 1 }]]);
+  assert.equal(enumerationAsk('B', {}, det).get(true), 0);
+  assert.equal(eliminationAsk('A', { B: false }, det).get(true), 1);
+  const rng = new RNG(2);
+  for (let i = 0; i < 20; i++) assert.deepEqual(priorSample(det, rng), { A: true, B: false });
+  assert.equal(rejectionSampling('B', {}, det, 50, new RNG(3)).get(false), 1);
+  assert.equal(likelihoodWeighting('A', { B: false }, det, 50, new RNG(4)).get(true), 1);
+  assert.equal(gibbsAsk('B', { A: true }, det, 50, new RNG(5)).get(false), 1);
+  // a single sample still gives a distribution
+  const s = likelihoodWeighting('Burglary', {}, burglary, 1, new RNG(6));
+  assert.equal(s.get(true) + s.get(false), 1);
+});
+
+test('edge cases: distributions with one value and already normalized ones', () => {
+  const P = new ProbDist('X', { only: 7 });
+  assert.equal(P.get('only'), 1);
+  assert.equal(P.get('other'), 0);
+  const Q = new ProbDist('Y', { a: 0.25, b: 0.75 });
+  assert.deepEqual([Q.get('a'), Q.get('b')], [0.25, 0.75]);
+  const J = new JointProbDist(['A']);
+  J.set([true], 0.4); J.set([false], 0.6);
+  close(enumerateJointAsk('A', {}, J).get(true), 0.4);
+  assert.throws(() => enumerateJointAsk('A', { A: true }, J));
+});
+
+test('edge cases: empty evidence, one step, lag 0 and asymmetric transitions in temporal models', () => {
+  const hmm = umbrella();
+  assert.deepEqual(forwardBackward(hmm, []), [hmm.prior]);
+  assert.deepEqual(viterbi(hmm, []), [[], []]);
+  const [path, probs] = viterbi(hmm, [false]);
+  assert.deepEqual(path, [false]);
+  closeAll(probs, [forward(hmm, hmm.prior, false)[1]]);
+  closeAll(fixedLagSmoothing(true, hmm, 0, [true, false], 2), forward(hmm, forward(hmm, hmm.prior, true), false));
+  assert.equal(fixedLagSmoothing(true, hmm, 0, [], 0), null);
+  assert.equal(particleFiltering(true, 1, hmm, new RNG(8)).length, 1);
+  assert.deepEqual(kalmanFilter(new KalmanFilter([[1]], [[1]], [[1]], [[1]]), [0], [[1]], []), []);
+  const dbn = new DynamicBayesNet([['Rain', '', 0.3]], [['Rain', 'Rain_prev', { T: 0.7, F: 0.3 }]], [['Umbrella', 'Rain', { T: 0.9, F: 0.2 }]]);
+  assert.deepEqual(dbn.unroll(0).variables, ['Rain_0']);
+  close(dbn.filter([], 'Rain').get(true), 0.3);
+  // transitions that are not symmetric: smoothing and Viterbi against brute force
+  const lop = new HiddenMarkovModel([[0.9, 0.1], [0.4, 0.6]], [[0.75, 0.3], [0.25, 0.7]], [0.3, 0.7]);
+  const ev = [true, false, false, true];
+  closeAll(forwardBackward(lop, ev).map((v) => v[0]), bruteSmoothing(lop, ev), 1e-9);
+  let best = -1, bestPath;
+  for (let mask = 0; mask < 16; mask++) {
+    const x = [0, 1, 2, 3].map((k) => (mask >> k) & 1);
+    let p = 1, prev = null;
+    x.forEach((s, k) => {
+      p *= (k === 0 ? lop.prior[0] * lop.transitionModel[0][s] + lop.prior[1] * lop.transitionModel[1][s] : lop.transitionModel[prev][s]) * lop.sensorDist(ev[k])[s];
+      prev = s;
+    });
+    if (p > best) { best = p; bestPath = x.map((s) => s === 0); }
+  }
+  assert.deepEqual(viterbi(lop, ev)[0], bestPath);
+  // three states: the default prior is uniform and the states are numbered
+  const three = new HiddenMarkovModel([[1, 0, 0], [0, 1, 0], [0, 0, 1]], { a: [1, 0.5, 0] });
+  assert.deepEqual(three.prior, [1 / 3, 1 / 3, 1 / 3]);
+  assert.deepEqual(viterbi(three, ['a', 'a'])[0], [0, 0]);
+});

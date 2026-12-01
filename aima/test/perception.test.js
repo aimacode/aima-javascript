@@ -91,3 +91,16 @@ test('Histogram-Of-Oriented-Gradients of a vertical edge', () => {
   const firstBins = features.filter((_, i) => i % 9 === 0).reduce((s, v) => s + v * v, 0);
   assert.ok(close(firstBins, 1, 1e-6));
 });
+
+test('edge cases: uniform images, a single pixel and no shift', () => {
+  const flat = Array.from({ length: 6 }, () => new Array(6).fill(7));
+  const edges = gradientEdgeDetector(flat);
+  // away from the zero padding of the border the response is the same everywhere
+  const inner = edges.slice(1, 5).flatMap((r) => r.slice(1, 5));
+  assert.ok(inner.every((v) => close(v, inner[0])));
+  assert.deepEqual(arrayNormalization([[3, 3], [3, 3]], 0, 255), [[0, 0], [0, 0]]);
+  assert.deepEqual(convolve2d([[5]], [[1]]), [[5]]);
+  const pic = genGrayScalePicture(8, 3);
+  assert.deepEqual(sumSquaredDifference(pic, pic, 0), [[0, 0], 0]);
+  assert.equal(sumSquaredDifference(pic, pic, 2)[1], 0);
+});

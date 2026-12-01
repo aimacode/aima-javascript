@@ -99,3 +99,11 @@ test('Autoencoder compresses points on a line into one unit', () => {
   assert.ok(ae.loss(inputs) < 0.01);
   assert.ok(ae.loss(inputs) < untrained / 10);
 });
+
+test('edge cases: a kernel of one element, a single unit and zero inputs', () => {
+  assert.deepEqual(conv1D([1, 2, 3], [1]), [1, 2, 3]);
+  const s = new Sigmoid();
+  assert.ok(close(s.function(0), 0.5));
+  assert.ok(close(s.derivative(0.5), 0.25));
+  assert.ok(close(meanSquaredErrorLoss([1, 2], [1, 2]), 0));
+});

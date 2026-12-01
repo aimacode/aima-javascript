@@ -521,14 +521,19 @@ export function likelihoodWeighting(X, e, bn, N = 10000, rng) {
   return new ProbDist(X, W);
 }
 
-/** A sample of a Boolean X given its Markov blanket in e [Equation 13.12]. */
+/** A sample of X given its Markov blanket in e [Equation 13.12]. */
 export function markovBlanketSample(X, e, bn, rng) {
   const node = bn.variableNode(X), Q = new ProbDist(X);
   for (const xi of bn.variableValues(X)) {
     const ei = extend(e, X, xi);
     Q.set(xi, node.p(xi, e) * node.children.reduce((s, Y) => s * Y.p(ei[Y.variable], ei), 1));
   }
-  return probability(Q.normalize().get(true), rng);
+  Q.normalize();
+  const values = bn.variableValues(X);
+  if (values.length === 2 && values.includes(true) && values.includes(false)) return probability(Q.get(true), rng);
+  let u = rand(rng);
+  for (const v of values) { u -= Q.get(v); if (u < 0) return v; }
+  return values[values.length - 1];
 }
 
 /** GIBBS-ASK [Figure 13.19]: P(X | e) by Gibbs sampling over N sweeps. */
@@ -556,31 +561,39 @@ const scalarVectorProduct = (k, v) => v.map((x) => k * x);
 const elementWiseProduct = (a, b) => a.map((x, i) => x * b[i]);
 
 /**
- * A hidden Markov model with a Boolean state and evidence [Section 14.3]:
- * the transition rows, the sensor rows (for evidence true and false) and the prior.
+ * A hidden Markov model [Section 14.3]: transitionModel[i][j] = P(X_t = j | X_t-1 = i),
+ * the sensor rows (sensorModel[0] for evidence true and [1] for false, or
+ * sensorModel[e] for any other evidence symbol e) and the prior; states names the
+ * states in the paths of viterbi (true and false by default for two states).
  */
 export class HiddenMarkovModel {
-  constructor(transitionModel, sensorModel, prior = null) {
+  constructor(transitionModel, sensorModel, prior = null, states = null) {
     this.transitionModel = transitionModel;
     this.sensorModel = sensorModel;
-    this.prior = prior || [0.5, 0.5];
+    const n = transitionModel.length;
+    this.prior = prior || Array(n).fill(1 / n);
+    this.states = states || (n === 2 ? [true, false] : transitionModel.map((_, i) => i));
   }
 
-  sensorDist(ev) { return ev === true ? this.sensorModel[0] : this.sensorModel[1]; }
+  sensorDist(ev) {
+    if (ev === true) return this.sensorModel[0];
+    if (ev === false) return this.sensorModel[1];
+    return this.sensorModel[ev];
+  }
 }
+
+// sum_i v[i] T[i], the prediction of the next state from the distribution v
+const predict = (T, v) => v.reduce((acc, x, i) => vectorAdd(acc, scalarVectorProduct(x, T[i])), T[0].map(() => 0));
 
 /** One filtering step [Equation 14.5]: the forward message after evidence ev. */
 export function forward(HMM, fv, ev) {
-  const prediction = vectorAdd(scalarVectorProduct(fv[0], HMM.transitionModel[0]),
-    scalarVectorProduct(fv[1], HMM.transitionModel[1]));
-  return normalize(elementWiseProduct(HMM.sensorDist(ev), prediction));
+  return normalize(elementWiseProduct(HMM.sensorDist(ev), predict(HMM.transitionModel, fv)));
 }
 
 /** One backward step [Equation 14.9]: the backward message before evidence ev. */
 export function backward(HMM, b, ev) {
   const prediction = elementWiseProduct(HMM.sensorDist(ev), b);
-  return normalize(vectorAdd(scalarVectorProduct(prediction[0], HMM.transitionModel[0]),
-    scalarVectorProduct(prediction[1], HMM.transitionModel[1])));
+  return normalize(HMM.transitionModel.map((row) => row.reduce((s, t, j) => s + t * prediction[j], 0)));
 }
 
 /**
@@ -591,7 +604,7 @@ export function forwardBackward(HMM, ev) {
   const t = ev.length, e = [null, ...ev];
   const fv = [HMM.prior], sv = Array(t + 1);
   for (let i = 1; i <= t; i++) fv.push(forward(HMM, fv[i - 1], e[i]));
-  let b = [1.0, 1.0];
+  let b = HMM.prior.map(() => 1.0);
   for (let i = t; i >= 0; i--) {
     sv[i] = normalize(elementWiseProduct(fv[i], b));
     if (i > 0) b = backward(HMM, b, e[i]);
@@ -601,23 +614,30 @@ export function forwardBackward(HMM, ev) {
 
 /**
  * The Viterbi algorithm [Section 14.2.3]: the most likely state sequence
- * (true = first state) and the probabilities of its prefixes.
+ * (in HMM.states, true = first state for two states) and the probabilities of its prefixes.
  */
 export function viterbi(HMM, ev) {
-  const t = ev.length, T = HMM.transitionModel;
+  const t = ev.length, T = HMM.transitionModel, n = T.length;
+  if (!t) return [[], []];
   const m = [forward(HMM, HMM.prior, ev[0])];
   const back = [];
-  const argmax2 = (v) => (v[1] > v[0] ? 1 : 0);
   for (let i = 1; i < t; i++) {
-    const a = elementWiseProduct(T[0], m[i - 1]), b = elementWiseProduct(T[1], m[i - 1]);
-    m.push(elementWiseProduct(HMM.sensorDist(ev[i]), [Math.max(...a), Math.max(...b)]));
-    back.push([argmax2(a), argmax2(b)]);
+    const best = [], arg = [];
+    for (let j = 0; j < n; j++) {
+      let k = 0;
+      for (let s = 1; s < n; s++) if (m[i - 1][s] * T[s][j] > m[i - 1][k] * T[k][j]) k = s;
+      best.push(m[i - 1][k] * T[k][j]);
+      arg.push(k);
+    }
+    m.push(elementWiseProduct(HMM.sensorDist(ev[i]), best));
+    back.push(arg);
   }
-  const probs = Array(t).fill(0), path = Array(t).fill(true);
-  let iMax = argmax2(m[t - 1]);
+  const probs = Array(t).fill(0), path = Array(t);
+  let iMax = 0;
+  for (let s = 1; s < n; s++) if (m[t - 1][s] > m[t - 1][iMax]) iMax = s;
   for (let i = t - 1; i >= 0; i--) {
     probs[i] = m[i][iMax];
-    path[i] = iMax === 0;
+    path[i] = HMM.states[iMax];
     if (i > 0) iMax = back[i - 1][iMax];
   }
   return [path, probs];

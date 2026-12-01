@@ -262,10 +262,13 @@ export function ttCheckAll(kb, alpha, syms, model) {
     ttCheckAll(kb, alpha, rest, { ...model, [key(P)]: false });
 }
 
+// The sentences True and False, which are not proposition symbols
+const isTruthConstant = (x) => x instanceof Expr && !x.args.length && (x.op === 'True' || x.op === 'False');
+
 /** The distinct proposition symbols (atoms) of x. */
 export function propSymbols(x) {
   if (!(x instanceof Expr)) return [];
-  if (isPropSymbol(x.op)) return [x];
+  if (isPropSymbol(x.op)) return isTruthConstant(x) ? [] : [x];
   return unique(x.args.flatMap(propSymbols));
 }
 
@@ -291,6 +294,7 @@ export function ttTrue(s) { return ttEntails(true, expr(s)); }
  * model does not decide it. */
 export function plTrue(exp, model = {}) {
   if (exp === true || exp === false) return exp;
+  if (isTruthConstant(exp)) return exp.op === 'True';
   const { op, args } = exp;
   if (isPropSymbol(op)) { const v = model[key(exp)]; return v === undefined ? null : v; }
   if (op === '~') { const p = plTrue(args[0], model); return p === null ? null : !p; }
@@ -405,7 +409,15 @@ export function disjuncts(s) { return dissociate('|', [s]); }
 
 /** [Figure 7.12] Propositional resolution: whether kb entails alpha. */
 export function plResolution(kb, alpha) {
-  const clauses = [...kb.clauses, ...conjuncts(toCnf(new Expr('~', expr(alpha))))];
+  // drop the clauses made true by a True literal and the False literals of the others
+  const clauses = [];
+  for (const c of [...kb.clauses, ...conjuncts(toCnf(new Expr('~', expr(alpha))))]) {
+    const lits = disjuncts(c), value = (l) => plTrue(l, {});
+    if (lits.some((l) => value(l) === true)) continue;
+    const rest = lits.filter((l) => value(l) !== false);
+    if (!rest.length) return true;
+    clauses.push(associate('|', rest));
+  }
   const keys = new Set(clauses.map(key));
   const fresh = new Map();
   let done = 0; // the pairs of the first done clauses were resolved in an earlier round
@@ -415,6 +427,9 @@ export function plResolution(kb, alpha) {
       for (let i = 0; i < j; i++) {
         for (const r of plResolve(clauses[i], clauses[j])) {
           if (r === false) return true;
+          // a resolvent with complementary literals is valid and cannot help the refutation
+          const lits = new Set(disjuncts(r).map(key));
+          if (disjuncts(r).some((l) => l instanceof Expr && l.op === '~' && lits.has(key(l.args[0])))) continue;
           fresh.set(key(r), r);
         }
       }
@@ -1778,6 +1793,13 @@ export function folResolution(clauses, query, equality = false, maxClauses = 500
   const negated = makeClause(conjuncts(expr(query)).map(negateLiteral));
   const support = [negated];
   seen.add(canonicalClause(negated));
+  // the factors of the input clauses (resolvents are factored below)
+  for (const [list, c] of [...usable.map((c) => [usable, c]), [support, negated]]) {
+    for (const f of folFactors(c)) {
+      const k = canonicalClause(f);
+      if (!seen.has(k) && !isTautology(f)) { seen.add(k); list.push(f); }
+    }
+  }
   while (support.length) {
     support.sort((a, b) => disjuncts(a).length - disjuncts(b).length);
     const given = support.shift();

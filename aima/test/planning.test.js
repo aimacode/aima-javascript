@@ -248,3 +248,18 @@ test('RealWorldPlanningProblem.angelicSearch (Figure 11.8)', () => {
   assert.deepEqual(names(RealWorldPlanningProblem.angelicSearch(prob, library2, initialPlan())),
     ['Bus(Home, MetroStop)', 'Metro1(MetroStop, SFO)']);
 });
+
+test('edge cases: goals already true, no actions, unsolvable problems', () => {
+  const done = new PlanningProblem('Have(Cake)', 'Have(Cake)', [new Action('Eat(Cake)', 'Have(Cake)', 'Eaten(Cake) & ~Have(Cake)')]);
+  assert.ok(done.goalTest());
+  assert.deepEqual(new ForwardPlan(done).search(), []);
+  const stuck = () => new PlanningProblem('Have(Cake)', 'Eaten(Pie)', [new Action('Eat(Cake)', 'Have(Cake)', 'Eaten(Cake) & ~Have(Cake)')]);
+  assert.equal(new ForwardPlan(stuck()).search(), null);
+  assert.equal(new GraphPlan(stuck()).execute(), null);
+  const none = new PlanningProblem('A', 'B', []);
+  assert.deepEqual(none.expandActions(), []);
+  assert.equal(new ForwardPlan(none).search(), null);
+  assert.throws(() => none.act('Fly(P1, SFO, JFK)'));
+  assert.equal(goalTest(['A'], ['A', 'B']), true);
+  assert.equal(goalTest([], ['A']), true);
+});
