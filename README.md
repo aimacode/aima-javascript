@@ -280,7 +280,7 @@ The visualizations have their own guide in [the wiki](https://github.com/aimacod
 
 ## Authors
 
-In order of the lines they wrote in the current files: Donato Meoli, Rishav Agarwal, regalhotpocket, Jason Maa, Alireza Alidousti, Peter Norvig, Alex, Amit Patel, Ghost---Shadow, Prakamya Mishra; see also [all the contributors](https://github.com/aimacode/aima-javascript/graphs/contributors).
+In order of the lines they wrote in the current files: [Donato Meoli](https://github.com/dmeoli), [Rishav Agarwal](https://github.com/Rishav159), [regalhotpocket](https://github.com/regalhotpocket), [Jason Maa](https://github.com/jasmaa), Alireza Alidousti, [Peter Norvig](https://github.com/norvig), [Alex](https://github.com/nervgh), [Amit Patel](https://github.com/redblobgames), [Ghost---Shadow](https://github.com/Ghost---Shadow), Prakamya Mishra; see also [all the contributors](https://github.com/aimacode/aima-javascript/graphs/contributors).
 
 ## Other aimacode projects
 
