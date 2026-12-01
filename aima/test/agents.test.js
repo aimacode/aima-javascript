@@ -4,7 +4,8 @@ import {
   seed, Agent, Thing, Environment, XYEnvironment, Direction, Wall, Obstacle, Dirt,
   VacuumEnvironment, TrivialVacuumEnvironment, TableDrivenAgentProgram, RandomAgentProgram,
   SimpleReflexAgentProgram, ModelBasedReflexAgentProgram, RandomVacuumAgent, TableDrivenVacuumAgent,
-  ReflexVacuumAgent, ModelBasedVacuumAgent, compareAgents, locA, locB, ruleMatch,
+  ReflexVacuumAgent, ModelBasedVacuumAgent, compareAgents, locA, locB, ruleMatch, mulberry32, PolygonObstacle,
+  PolygonWorld,
 } from '../agents.js';
 
 const allClean = { '0,0': 'Clean', '1,0': 'Clean' };
@@ -211,4 +212,31 @@ test('agents edge cases: empty table, clean world, no steps, no agents', () => {
   seed(5);
   const [[, score]] = compareAgents(() => new TrivialVacuumEnvironment(), [ModelBasedVacuumAgent], 1, 10);
   assert.ok([-1, 9, 19].includes(score));
+});
+
+test('PolygonObstacle and PolygonWorld (exercise 4.12)', () => {
+  const near = (a, b) => Math.abs(a - b) <= 1e-9;
+  const square = new PolygonObstacle([[1, 1], [3, 1], [3, 3], [1, 3]]);
+  assert.ok(square.contains([2, 2]) && !square.contains([1, 2]) && !square.contains([4, 2]));
+  assert.ok(near(square.entry([0, 2], [4, 2]), 0.25));
+  assert.equal(square.entry([1, 1], [3, 1]), null);
+  assert.equal(square.entry([0, 0], [1, 1]), null);
+  // the same square with the vertices clockwise
+  assert.ok(near(new PolygonObstacle([[1, 1], [1, 3], [3, 3], [3, 1]]).entry([0, 2], [4, 2]), 0.25));
+  const world = new PolygonWorld([[[1, 1], [3, 1], [3, 3], [1, 3]]], [4, 2], { rand: mulberry32(1) });
+  const agent = new Agent(() => null);
+  world.addThing(agent, [0, 2]);
+  assert.deepEqual(world.percept(agent).sort((a, b) => a[1] - b[1]), [[1, -1], [1, 1]]);
+  world.executeAction(agent, [4, 0]); // stopped by the square
+  assert.ok(near(agent.location[0], 1) && near(agent.location[1], 2) && near(agent.performance, -1));
+  agent.location = [4, 2];
+  world.executeAction(agent, [0, 0]); // at the goal: reward and teleport
+  assert.equal(world.goalsReached, 1);
+  assert.ok(near(agent.performance, 999));
+  assert.ok(!square.contains(agent.location) && (agent.location[0] !== 4 || agent.location[1] !== 2));
+  // away from the goal the zero vector does nothing
+  const before = [...agent.location];
+  world.executeAction(agent, [0, 0]);
+  assert.deepEqual(agent.location, before);
+  assert.equal(world.goalsReached, 1);
 });

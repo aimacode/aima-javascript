@@ -4,6 +4,7 @@ import {
   RNG, HiddenMarkovModel, forward, backward, forwardBackward, viterbi, KalmanFilter, kalmanFilter, DynamicBayesNet,
   enumerationAsk, eliminationAsk, enumerateAll, makeFactor, sumOut, pointwiseProduct,
 } from '../probability.js';
+import { hmmSample, hmmMixture, mazeHmm as vacuumMazeHmm } from '../probability.js';
 
 const close = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} != ${b}`);
 const closeAll = (xs, ys, tol = 1e-9) => { assert.equal(xs.length, ys.length); xs.forEach((x, i) => close(x, ys[i], tol)); };
@@ -358,4 +359,84 @@ test('ch15_ex10: filtering the grid robot with heading keeps the location error 
 // 15-Probabilistic-Reasoning-Over-Time/ex_11
 test('ch15_ex11: filtering the grid robot with heading keeps the location error small (keep 0.7)', () => {
   checkTracking(0.7, 11);
+});
+
+const ROOM = ['##################', '#....#.....##....#', '#.##...#.#....#..#', '#..#.#...#.##...##', '#....#.#......#..#',
+  '##################'];
+
+// The square of a state of vacuumMazeHmm, with or without a heading or a mixture index
+function location(state) {
+  while (Array.isArray(state[1]) || typeof state[0] !== 'number') state = typeof state[0] === 'number' ? state[1] : state[0];
+  return state;
+}
+const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+
+// The mean Manhattan distance between the squares of two state sequences
+const pathError = (path, truth) => mean(path.map((a, i) => {
+  const [p, q] = [location(a), location(truth[i])];
+  return Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]);
+}));
+
+// The errors of the most likely square of the filtered distribution, step by step
+function localisationErrors(model, truth, evidence) {
+  let f = model.prior;
+  return evidence.map((e, t) => {
+    f = forward(model, f, e);
+    return pathError([model.states[f.indexOf(Math.max(...f))]], [truth[t]]);
+  });
+}
+
+// The mean localisation error of the fixed HMM (uniform prior, random walk) minus that of the
+// true model, for a robot that starts in the northwest and moves southeast with the given bias
+function excessLocalisationError(bias, seeds, epsilon = 0.2, steps = 30) {
+  const fixed = vacuumMazeHmm(ROOM, epsilon), robot = vacuumMazeHmm(ROOM, epsilon, 'southeast', bias);
+  const northwest = robot.states.map(([r, c]) => (r <= 2 && c <= 8 ? 1 : 0)), z = northwest.reduce((a, b) => a + b, 0);
+  const trueModel = new HiddenMarkovModel(robot.transitionModel, robot.sensorModel, northwest.map((p) => p / z), robot.states);
+  return mean(seeds.map((seed) => {
+    const [truth, evidence] = hmmSample(robot, steps, new RNG(seed), northwest);
+    return mean(localisationErrors(fixed, truth, evidence)) - mean(localisationErrors(trueModel, truth, evidence));
+  }));
+}
+
+const range = (a, b) => Array.from({ length: b - a }, (_, i) => a + i);
+
+// 15-Probabilistic-Reasoning-Over-Time/ex_7
+test('ch15_ex7: the fixed random-walk HMM localises a southeast-biased robot worse than an unbiased one', () => {
+  for (const start of [0, 1000]) {
+    const seeds = range(start, start + 60);
+    assert.ok(excessLocalisationError(0.9, seeds) > excessLocalisationError(0, seeds));
+  }
+});
+
+// 15-Probabilistic-Reasoning-Over-Time/ex_8
+test('ch15_ex8: Viterbi with the heading of the bump-and-turn robot tracks it better than a random walk', () => {
+  const bump = vacuumMazeHmm(ROOM, 0.2, 'bump'), walk = vacuumMazeHmm(ROOM, 0.2), withHeading = [], without = [];
+  for (const seed of range(0, 20)) {
+    const [truth, evidence] = hmmSample(bump, 30, new RNG(seed));
+    withHeading.push(pathError(viterbi(bump, evidence)[0], truth));
+    without.push(pathError(viterbi(walk, evidence)[0], truth));
+  }
+  assert.ok(mean(withHeading) < 0.5 * mean(without), `${mean(withHeading)} ${mean(without)}`);
+});
+
+// 15-Probabilistic-Reasoning-Over-Time/ex_9
+test('ch15_ex9: an observer mixing the three policies identifies the robot and tracks it almost as well', () => {
+  const policies = [vacuumMazeHmm(ROOM, 0.2), vacuumMazeHmm(ROOM, 0.2, 'southeast', 0.9), vacuumMazeHmm(ROOM, 0.2, 'bump')];
+  const observer = hmmMixture(policies), known = [], guessed = [];
+  policies.forEach((robot, k) => {
+    let identified = 0;
+    for (const seed of range(0, 15)) {
+      const [truth, evidence] = hmmSample(robot, 40, new RNG(seed));
+      // the filtered distribution of the mixture, summed over each policy, is its posterior
+      let f = observer.prior;
+      for (const e of evidence) f = forward(observer, f, e);
+      const posterior = [0, 1, 2].map((j) => f.reduce((s, p, i) => s + (observer.states[i][0] === j ? p : 0), 0));
+      const best = posterior.indexOf(Math.max(...posterior));
+      if (best === k) identified += 1;
+      known.push(pathError(viterbi(robot, evidence)[0], truth));
+      guessed.push(pathError(viterbi(policies[best], evidence)[0], truth));
+    }
+    assert.ok(identified >= 0.8 * 15, `policy ${k}: ${identified}`);
+  });
+  assert.ok(mean(guessed) <= mean(known) + 0.5);
 });

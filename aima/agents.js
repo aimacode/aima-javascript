@@ -220,6 +220,98 @@ export class Obstacle extends Thing {}
 /** An impassable obstacle bounding the grid. */
 export class Wall extends Obstacle {}
 
+/** An obstacle of the plane shaped as a convex polygon, given by its vertices [[x, y], ...]. */
+export class PolygonObstacle extends Obstacle {
+  constructor(coordinates) { super(); this.coordinates = coordinates; }
+  /** The sides of the polygon, as pairs of consecutive vertices. */
+  edges() { return this.coordinates.map((v, i) => [v, this.coordinates[(i + 1) % this.coordinates.length]]); }
+  /** 1 if the vertices go counterclockwise, -1 otherwise. */
+  orientation() {
+    return this.edges().reduce((s, [[x1, y1], [x2, y2]]) => s + x1 * y2 - x2 * y1, 0) > 0 ? 1 : -1;
+  }
+  /** The fraction t of the segment p -> q at which it first enters the interior of the polygon,
+   * or null if it never does (touching a side or a vertex is not entering): Cyrus-Beck clipping. */
+  entry(p, q, eps = 1e-9) {
+    const o = this.orientation(), d = [q[0] - p[0], q[1] - p[1]];
+    let lo = 0, hi = 1;
+    for (const [[x1, y1], [x2, y2]] of this.edges()) {
+      const ex = x2 - x1, ey = y2 - y1;
+      const a = o * (ex * (p[1] - y1) - ey * (p[0] - x1)), b = o * (ex * d[1] - ey * d[0]);
+      if (Math.abs(b) < 1e-12) { if (a <= eps) return null; }
+      else if (b > 0) lo = Math.max(lo, (eps - a) / b);
+      else hi = Math.min(hi, (eps - a) / b);
+    }
+    return lo < hi - 1e-9 ? lo : null;
+  }
+  /** Is the point strictly inside the polygon? */
+  contains(point) {
+    const o = this.orientation();
+    return this.edges().every(([[x1, y1], [x2, y2]]) => o * ((x2 - x1) * (point[1] - y1) - (y2 - y1) * (point[0] - x1)) > 1e-9);
+  }
+}
+
+const dist2 = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2;
+
+/**
+ * [Exercise 4.12] The navigation problem of exercise 3.9 as an environment: convex polygonal
+ * obstacles in a width x height plane and a fixed goal. The percept is the list of the visible
+ * vertices relative to the agent, and an action is a vector: the agent moves along it until it
+ * first meets an obstacle. With probability error it ends instead at another visible vertex
+ * chosen at random (or stays, if there is none). An agent at the goal that returns [0, 0] gains
+ * 1000 and is teleported to a random point outside the obstacles; each unit of distance costs 1.
+ * The world counts goalsReached and the distance travelled; rand is a generator of [0, 1) floats.
+ */
+export class PolygonWorld extends Environment {
+  constructor(polygons, goal, { width = 10, height = 10, error = 0, rand = Math.random } = {}) {
+    super();
+    Object.assign(this, { width, height, goal, error, rand, goalsReached: 0, distance: 0 });
+    for (const polygon of polygons) this.addThing(new PolygonObstacle(polygon), [0, 0]);
+  }
+  /** The PolygonObstacles of the world. */
+  obstacles() { return this.things.filter((t) => t instanceof PolygonObstacle); }
+  /** All the vertices of the obstacles. */
+  vertices() { return this.obstacles().flatMap((o) => o.coordinates); }
+  /** Can one go from p to q in a straight line without entering an obstacle? */
+  visible(p, q) { return this.obstacles().every((o) => o.entry(p, q) === null); }
+  /** The vertices that can be seen from p. */
+  visibleVertices(p) { return this.vertices().filter((v) => this.visible(p, v)); }
+  /** A random point of the world that is not inside an obstacle. */
+  randomLocation() {
+    for (;;) {
+      const point = [this.rand() * this.width, this.rand() * this.height];
+      if (!this.obstacles().some((o) => o.contains(point))) return point;
+    }
+  }
+  defaultLocation() { return this.randomLocation(); }
+  percept(agent) {
+    const [x, y] = agent.location;
+    return this.visibleVertices(agent.location).map(([vx, vy]) => [vx - x, vy - y]);
+  }
+  executeAction(agent, action) {
+    if (!action) return;
+    const p = agent.location;
+    if (action[0] === 0 && action[1] === 0) {
+      if (dist2(p, this.goal) < 1e-12) {
+        agent.performance += 1000;
+        this.goalsReached += 1;
+        agent.location = this.randomLocation();
+      }
+      return;
+    }
+    let q = [p[0] + action[0], p[1] + action[1]];
+    if (this.rand() < this.error) {
+      const others = this.visibleVertices(p).filter((v) => dist2(v, q) > 1e-12 && !sameLocation(v, p));
+      q = others.length ? others[Math.floor(this.rand() * others.length)] : p;
+    }
+    const t = Math.min(1, ...this.obstacles().map((o) => o.entry(p, q)).filter((e) => e !== null));
+    const destination = [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])];
+    const travelled = Math.sqrt(dist2(p, destination));
+    agent.performance -= travelled;
+    this.distance += travelled;
+    agent.location = destination;
+  }
+}
+
 /** An environment on a 2D grid of (x, y) locations, where agents perceive the
  * things within a radius and can turn, move forward, grab and release. */
 export class XYEnvironment extends Environment {

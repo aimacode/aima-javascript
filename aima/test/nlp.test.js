@@ -7,6 +7,7 @@ import {
   E_Prob_Chomsky_, Chart, CYKParse, subspan, parseTreebank, treeWords, treeTraces, sentenceTree,
   astarSearchParsing, beamSearchParsing,
 } from '../nlp.js';
+import { E_Prob, toCnfGrammar } from '../nlp.js';
 import { openData, mulberry32 } from '../learning.js';
 
 const flatland = openData('EN-text/flatland.txt');
@@ -195,4 +196,27 @@ test('edge cases: empty text, one word, the empty string in grammars', () => {
   assert.equal(new Chart(g).parses('c').length, 0);
   assert.equal(new Chart(E_).parses('table').length, 0);
   assert.equal(CYKParse([], E_Prob_Chomsky).size, 0);
+});
+
+test('toCnfGrammar: Chomsky normal form keeps the sentences and their probabilities (Exercise 23.10)', () => {
+  const cnf = toCnfGrammar(E_Prob);
+  for (const [lhs, alts] of Object.entries(cnf.rules)) {
+    assert.ok(alts.every(([rhs]) => rhs.length === 2));
+    // the probabilities of the rules and words of each symbol still sum to 1
+    const total = alts.reduce((a, [, p]) => a + p, 0) + (cnf.lexicon[lhs] ?? []).reduce((a, [, p]) => a + p, 0);
+    assert.ok(Math.abs(total - 1) < 1e-9, lhs);
+  }
+  assert.ok(!Object.values(cnf.rules).some((alts) => alts.some(([rhs]) => rhs.includes('S'))));
+  // NP -> Pronoun [0.2], Pronoun -> you [0.4]: NP -> you [0.08]
+  assert.ok(Math.abs(Object.fromEntries(cnf.lexicon.NP).you - 0.08) < 1e-12);
+  // S -> NP VP [0.6], NP -> you, VP -> is [0.3 * 0.5]
+  assert.ok(Math.abs(CYKParse(['you', 'is'], cnf).get('S,0,2') - 0.6 * 0.08 * 0.15) < 1e-12);
+  // a word inside a longer right-hand side gets a symbol of its own
+  const g = toCnfGrammar(new Grammar('G', Rules({ S: 'NP likes NP' }), Lexicon({ NP: 'John | Mary' })));
+  assert.deepEqual(g.lexicon.W_likes, ['likes']);
+  assert.deepEqual(g.rules.S, [['NP', 'W_likes_NP']]);
+  assert.deepEqual(g.rules.W_likes_NP, [['W_likes', 'NP']]);
+  assert.ok(new Chart(g).parses('John likes Mary').length && !new Chart(g).parses('John Mary').length);
+  assert.throws(() => toCnfGrammar(new ProbGrammar('loop', ProbRules({ S: 'A [1]', A: 'B [0.5] | x [0.5]', B: 'A [1]' }),
+    ProbLexicon({ A: 'x [1]' }))));
 });

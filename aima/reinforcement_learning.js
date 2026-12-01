@@ -2,6 +2,8 @@
 // dynamic programming, temporal differences) and active ones (exploratory ADP,
 // Q-learning, SARSA). States and actions may be arrays: tables are keyed by String().
 
+import { alphaBetaCutoffSearch } from './games.js';
+
 const key = (s) => String(s);
 const saKey = (s, a) => `${s}|${a}`;
 
@@ -333,4 +335,80 @@ export function runSingleTrial(agent, mdp, rng = Math.random) {
     }
     state = next;
   }
+}
+
+// ______________________________________________________________________________
+// Exercise 21.9: TD learning of an evaluation function by self-play
+
+/**
+ * Features of a tic-tac-toe state, for an evaluation from the point of view of X: the number
+ * of lines holding one X and no O, and one O and no X; who holds the centre; and the number of
+ * lines holding two X and no O, and two O and no X, counted apart when X and when O is to move.
+ */
+export function ticTacToeFeatures(state) {
+  const lines = [];
+  for (let i = 1; i <= 3; i++) {
+    lines.push([1, 2, 3].map((x) => [x, i]), [1, 2, 3].map((y) => [i, y]));
+  }
+  lines.push([1, 2, 3].map((i) => [i, i]), [1, 2, 3].map((i) => [i, 4 - i]));
+  const f = Array(8).fill(0), turn = state.toMove === 'X' ? 0 : 2;
+  for (const line of lines) {
+    const marks = line.map((sq) => state.board[sq.join(',')]);
+    const x = marks.filter((m) => m === 'X').length, o = marks.filter((m) => m === 'O').length;
+    if (x === 1 && o === 0) f[0] += 1;
+    else if (x === 0 && o === 1) f[1] += 1;
+    else if (x === 2 && o === 0) f[4 + turn] += 1;
+    else if (x === 0 && o === 2) f[5 + turn] += 1;
+  }
+  f[2] = state.board['2,2'] === 'X' ? 1 : 0;
+  f[3] = state.board['2,2'] === 'O' ? 1 : 0;
+  return f;
+}
+
+/** The utility of a state for the first player: the true one if terminal, weights . features(state) otherwise. */
+export function linearEvaluation(game, weights, features, state) {
+  if (game.terminalTest(state)) return game.utility(state, game.toMove(game.initial));
+  return features(state).reduce((s, x, i) => s + weights[i] * x, 0);
+}
+
+/**
+ * A player that chooses its move by alpha-beta search cut off after depth replies (with depth 0
+ * it looks one move ahead), evaluating states with the linear function from its point of view.
+ */
+export function linearEvaluationPlayer(weights, features, depth = 0) {
+  return (game, state) => {
+    const sign = game.toMove(state) === game.toMove(game.initial) ? 1 : -1;
+    const evaluate = (s) => sign * linearEvaluation(game, weights, features, s);
+    if (depth === 0) {
+      let best = null, bestValue = -Infinity;
+      for (const move of game.actions(state)) {
+        const v = evaluate(game.result(state, move));
+        if (v > bestValue) { best = move; bestValue = v; }
+      }
+      return best;
+    }
+    return alphaBetaCutoffSearch(state, game, depth, null, evaluate);
+  };
+}
+
+/**
+ * [Exercise 21.9] Two agents sharing one linear evaluation play each other, and after every move
+ * the weights take the TD step of a linear approximator (gamma = 1) towards the value of the next
+ * state: theta_i += alpha (U(s') - U(s)) f_i(s), where a final state has its true utility. Each
+ * agent moves greedily, or at random with probability epsilon. Returns the weights.
+ */
+export function tdSelfPlay(game, features, { episodes = 2000, alpha = 0.01, epsilon = 0.1, weights = null, rng = Math.random } = {}) {
+  weights = weights ? [...weights] : features(game.initial).map(() => 0);
+  for (let e = 0; e < episodes; e++) {
+    let state = game.initial;
+    while (!game.terminalTest(state)) {
+      const moves = game.actions(state);
+      const move = rng() < epsilon ? moves[Math.floor(rng() * moves.length)] : linearEvaluationPlayer(weights, features)(game, state);
+      const next = game.result(state, move), f = features(state);
+      const delta = linearEvaluation(game, weights, features, next) - linearEvaluation(game, weights, features, state);
+      weights = weights.map((w, i) => w + alpha * delta * f[i]);
+      state = next;
+    }
+  }
+  return weights;
 }

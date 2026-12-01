@@ -2,6 +2,7 @@
 // temporal models, generative programs and decision networks.
 
 import { readFileSync } from 'node:fs';
+import { OneCNFWumpusAgent, wumpusModels, pit } from './logic.js';
 
 // ______________________________________________________________________________
 // Random numbers
@@ -583,7 +584,11 @@ export class HiddenMarkovModel {
 }
 
 // sum_i v[i] T[i], the prediction of the next state from the distribution v
-const predict = (T, v) => v.reduce((acc, x, i) => vectorAdd(acc, scalarVectorProduct(x, T[i])), T[0].map(() => 0));
+function predict(T, v) {
+  const out = new Array(T[0].length).fill(0);
+  v.forEach((x, i) => { if (x) for (let j = 0; j < out.length; j++) out[j] += x * T[i][j]; });
+  return out;
+}
 
 /** One filtering step [Equation 14.5]: the forward message after evidence ev. */
 export function forward(HMM, fv, ev) {
@@ -641,6 +646,106 @@ export function viterbi(HMM, ev) {
     if (i > 0) iMax = back[i - 1][iMax];
   }
   return [path, probs];
+}
+
+// A random index drawn with probability proportional to the weights
+function drawIndex(weights, rng) {
+  let u = rand(rng) * weights.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < weights.length; i++) { u -= weights[i]; if (u < 0) return i; }
+  return weights.length - 1;
+}
+
+/**
+ * A run of an HMM with a sensor model keyed by evidence symbol: X_0 from the prior (or the given
+ * distribution), then for t = 1..steps a transition and an evidence symbol; returns
+ * [states X_1..X_steps, evidence e_1..e_steps].
+ */
+export function hmmSample(HMM, steps, rng, prior = null) {
+  const symbols = Object.keys(HMM.sensorModel), states = [], evidence = [];
+  let i = drawIndex(prior ?? HMM.prior, rng);
+  for (let t = 0; t < steps; t++) {
+    i = drawIndex(HMM.transitionModel[i], rng);
+    states.push(HMM.states[i]);
+    evidence.push(symbols[drawIndex(symbols.map((e) => HMM.sensorModel[e][i]), rng)]);
+  }
+  return [states, evidence];
+}
+
+/**
+ * [Exercise 15.9] The HMM of a process that follows one of several HMMs (with sensor models
+ * keyed by symbol), chosen at the start with the given probabilities and kept for ever: its
+ * states are the pairs [k, state of hmms[k]], its transition model is block diagonal, and its
+ * filtered distribution summed over each block is the posterior of each model.
+ */
+export function hmmMixture(hmms, weights = null) {
+  weights = weights ?? hmms.map(() => 1 / hmms.length);
+  const sizes = hmms.map((h) => h.transitionModel.length), n = sizes.reduce((a, b) => a + b, 0);
+  const offsets = sizes.map((_, k) => sizes.slice(0, k).reduce((a, b) => a + b, 0));
+  const transition = Array.from({ length: n }, () => Array(n).fill(0));
+  hmms.forEach((h, k) => h.transitionModel.forEach((row, i) => row.forEach((p, j) => { transition[offsets[k] + i][offsets[k] + j] = p; })));
+  const symbols = [...new Set(hmms.flatMap((h) => Object.keys(h.sensorModel)))];
+  const sensor = Object.fromEntries(symbols.map((e) => [e, hmms.flatMap((h, k) => h.sensorModel[e] ?? Array(sizes[k]).fill(0))]));
+  const prior = hmms.flatMap((h, k) => h.prior.map((p) => weights[k] * p));
+  return new HiddenMarkovModel(transition, sensor, prior, hmms.flatMap((h, k) => h.states.map((s) => [k, s])));
+}
+
+// The vacuum robot of Section 14.3.2 in a maze: a list of strings where '#' is a wall; a cell
+// is [row, column], north is up, and the sensor reports a wall bit per heading
+export const MAZE_HEADINGS = { N: [-1, 0], S: [1, 0], W: [0, -1], E: [0, 1] };
+
+/** The free squares of the maze. */
+export function mazeCells(maze) {
+  const cells = [];
+  maze.forEach((row, r) => [...row].forEach((ch, c) => { if (ch !== '#') cells.push([r, c]); }));
+  return cells;
+}
+
+/** Is the square next to cell in the direction of heading free? */
+export function mazeFree(maze, [r, c], heading) {
+  const [dr, dc] = MAZE_HEADINGS[heading], rr = r + dr, cc = c + dc;
+  return rr >= 0 && rr < maze.length && cc >= 0 && cc < maze[rr].length && maze[rr][cc] !== '#';
+}
+
+/**
+ * [Section 14.3.2] The localisation HMM of the vacuum robot in a maze: the sensor reports a
+ * wall bit per heading (N, S, W, E, as a string such as 'TFFT'), each wrong with probability
+ * epsilon, and the transition model follows the policy of the robot: 'random', a move to a
+ * free neighbour chosen uniformly; 'southeast' (exercise 15.7), with probability bias a move to
+ * the south or east neighbours if any, else a random move; 'bump' (exercise 15.8), going
+ * straight while it can and taking a random free heading at an obstacle, with states
+ * [cell, heading]. The prior is uniform.
+ */
+export function mazeHmm(maze, epsilon, policy = 'random', bias = 0) {
+  const cells = mazeCells(maze), headings = Object.keys(MAZE_HEADINGS);
+  const states = policy === 'bump' ? cells.flatMap((cell) => headings.map((h) => [cell, h])) : cells;
+  const index = new Map(states.map((s, i) => [JSON.stringify(s), i]));
+  const move = ([r, c], h) => [r + MAZE_HEADINGS[h][0], c + MAZE_HEADINGS[h][1]];
+  const cellOf = (s) => (policy === 'bump' ? s[0] : s);
+  const transition = states.map((s) => {
+    const row = Array(states.length).fill(0), cell = cellOf(s), free = headings.filter((h) => mazeFree(maze, cell, h));
+    if (policy === 'bump') {
+      const moves = free.includes(s[1]) ? { [s[1]]: 1 } : Object.fromEntries(free.map((h) => [h, 1 / free.length]));
+      for (const [h, p] of Object.entries(moves)) row[index.get(JSON.stringify([move(cell, h), h]))] += p;
+      return row;
+    }
+    const southeast = free.filter((h) => h === 'S' || h === 'E');
+    for (const h of free) {
+      const p = policy === 'southeast' && southeast.length
+        ? (1 - bias) / free.length + (southeast.includes(h) ? bias / southeast.length : 0) : 1 / free.length;
+      row[index.get(JSON.stringify(move(cell, h)))] += p;
+    }
+    return row;
+  });
+  const walls = states.map((s) => headings.map((h) => !mazeFree(maze, cellOf(s), h)));
+  const sensor = {};
+  for (let m = 0; m < 16; m++) {
+    const bits = [0, 1, 2, 3].map((k) => Boolean((m >> (3 - k)) & 1));
+    sensor[bits.map((b) => (b ? 'T' : 'F')).join('')] = walls.map((w) => {
+      const d = bits.filter((b, k) => b !== w[k]).length;
+      return epsilon ** d * (1 - epsilon) ** (4 - d);
+    });
+  }
+  return new HiddenMarkovModel(transition, sensor, null, states);
 }
 
 const matMul = (A, B) => A.map((row) => B[0].map((_, j) => row.reduce((s, a, k) => s + a * B[k][j], 0)));
@@ -1039,5 +1144,45 @@ export class InformationGatheringAgent {
       vpi += p * this.decnet.getExpectedUtility(variable, [...this.observation, item]);
     }
     return vpi - this.decnet.getExpectedUtility(variable, this.observation);
+  }
+}
+
+// ______________________________________________________________________________
+// [Exercise 13.31] A probabilistic wumpus agent
+
+/**
+ * [Exercise 13.31] A hybrid wumpus agent that, when no unvisited square is provably safe, takes
+ * the risk with the least probability of death, computed as in Section 13.6: the pits are
+ * independent a priori, each with probability pitProbability, the wumpus is equally likely in
+ * every square but [1,1], and the posterior of a pit sums the prior of the pit configurations of
+ * the frontier that agree with the breezes perceived, while that of the wumpus counts the squares
+ * that agree with the stenches. The logical part is OneCNFWumpusAgent with the extra symbols,
+ * i.e., everything the percepts entail.
+ */
+export class ProbabilisticWumpusAgent extends OneCNFWumpusAgent {
+  constructor(dimrow = 4, pitProbability = 0.2) {
+    super(dimrow, true);
+    this.pitProbability = pitProbability;
+  }
+
+  /** P(pit or wumpus) for every square ('x,y'), given the percepts. */
+  danger() {
+    const [pits, models, wumpusSquares] = wumpusModels(this.dimrow, this.belief), p = this.pitProbability;
+    const weights = models.map((m) => m.reduce((w, v) => w * (v ? p : 1 - p), 1));
+    const total = weights.reduce((a, b) => a + b, 0), result = new Map();
+    for (const square of this.squares()) {
+      const i = pits.findIndex((s) => s[0] === square[0] && s[1] === square[1]);
+      const known = this.belief[String(pit(...square))];
+      const pPit = i >= 0 ? weights.reduce((a, w, k) => a + (models[k][i] ? w : 0), 0) / total
+        : known === true ? 1 : known === false ? 0 : p;
+      const pWumpus = wumpusSquares.some((w) => w[0] === square[0] && w[1] === square[1]) ? 1 / wumpusSquares.length : 0;
+      result.set(`${square}`, 1 - (1 - pPit) * (1 - pWumpus));
+    }
+    return result;
+  }
+
+  chooseRisk(candidates) {
+    const danger = this.danger();
+    return candidates.reduce((a, b) => (danger.get(`${b}`) < danger.get(`${a}`) ? b : a));
   }
 }

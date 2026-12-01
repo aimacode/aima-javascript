@@ -4,8 +4,10 @@ import {
   seed, mulberry32, stateKey, Problem, Node, Graph, GraphProblem, GraphProblemStochastic, vacuumWorld,
   PeakFindingProblem, TravelingSalesman, distance, breadthFirstGraphSearch, astarSearch, hillClimbing,
   randomRestartHillClimbing, localBeamSearch, simulatedAnnealing, andOrGraphSearch, geneticAlgorithm,
-  initPopulation, OnlineSearchProblem, OnlineDFSAgent, LRTAStarAgent,
+  initPopulation, OnlineSearchProblem, OnlineDFSAgent, LRTAStarAgent, PolygonNavigationProblem,
+  PolygonNavigationAgentProgram,
 } from '../search.js';
+import { Agent, PolygonWorld } from '../agents.js';
 
 // Exercise tests of chapter 4 (Beyond Classical Search).
 
@@ -324,4 +326,53 @@ test('ch04_ex16: online DFS on the infinite grid, and a complete variant', () =>
   for (const a of deepening((pos) => p.goalTest(pos))) { s = step(s, a); if (++n > N) break; }
   assert.deepEqual(s, [1, -1]);
   assert.ok(n <= N);
+});
+
+// The world of exercise 3.9, with the goal in the top right corner
+const POLYGONS = [[[2, 1], [4, 1], [4, 4], [2, 4]], [[5, 2], [7, 3], [6, 6]], [[1, 5], [3, 5], [3, 7], [1, 7]]];
+const GOAL = [8, 7];
+
+// Run the agent until it has reached the goal `episodes` times; the world, the agent, its program
+// and, per episode, the start and the distance travelled
+function navigate(error, recovery, s, episodes = 20, maxSteps = 1000) {
+  const world = new PolygonWorld(POLYGONS, GOAL, { error, rand: mulberry32(s) });
+  const program = new PolygonNavigationAgentProgram(world.obstacles(), GOAL, recovery);
+  const agent = new Agent((percept) => program.program(percept));
+  world.addThing(agent);
+  const runs = [];
+  let start = agent.location, travelled = 0;
+  for (let k = 0; k < maxSteps && world.goalsReached < episodes; k++) {
+    const goals = world.goalsReached;
+    world.step();
+    if (world.goalsReached > goals) { runs.push([start, world.distance - travelled]); start = agent.location; travelled = world.distance; }
+  }
+  return { world, agent, program, runs };
+}
+
+// 4-Beyond-Classical-Search/ex_12
+test('ch04_ex12: the polygon-world agent localises, reaches the goal, and recovers from motion errors', () => {
+  const { world, agent, runs } = navigate(0, 'replan', 12);
+  assert.equal(world.goalsReached, 20);
+  assert.equal(runs.length, 20);
+  assert.ok(Math.abs(agent.performance - (1000 * 20 - world.distance)) < 1e-6);
+  for (const [start, travelled] of runs) { // each run is a shortest path from where the agent landed
+    const best = astarSearch(new PolygonNavigationProblem(start, GOAL, world.obstacles())).pathCost;
+    assert.ok(Math.abs(travelled - best) < 1e-6 && travelled >= distance(start, GOAL) - 1e-9);
+  }
+  // with motion errors every recovery scheme still reaches the goal every time
+  const totals = {};
+  for (const recovery of ['back', 'route', 'replan']) {
+    totals[recovery] = 0;
+    let twoErrors = 0;
+    for (let s = 0; s < 10; s++) {
+      const r = navigate(0.3, recovery, s);
+      assert.equal(r.world.goalsReached, 20);
+      assert.ok(Math.abs(r.agent.performance - (1000 * 20 - r.world.distance)) < 1e-6);
+      totals[recovery] += r.world.distance;
+      twoErrors += r.program.log.join(' ').split('at the goal').filter((e) => e.split('motion error').length > 2).length;
+    }
+    assert.ok(twoErrors > 0); // the agent overcomes two motion errors in a run
+  }
+  // going back to where the error happened costs more than replanning from where one is
+  assert.ok(totals.replan < totals.back);
 });

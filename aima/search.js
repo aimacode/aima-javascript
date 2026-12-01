@@ -691,6 +691,128 @@ export class PeakFindingProblem extends Problem {
   value([x, y]) { return this.grid[x][y]; }
 }
 
+/**
+ * [Exercises 25.3 and 25.4] The configuration space of two square blocks of side 2: A slides
+ * along the x-axis and B along the y-axis, both between -limit and limit, and a configuration
+ * [x, y] puts the centre of A at (x, 0) and that of B at (0, y). The blocks may touch but not
+ * overlap. The space is discretised with the given step, and hill climbing descends the
+ * potential, by default that of exercise 25.4: D(A, Goal)^2 + D(B, Goal)^2 + 1 / D(A, B)^2.
+ */
+export class SlidingManipulatorsProblem extends Problem {
+  constructor(initial, goal, { step = 0.5, potential = null, limit = 10 } = {}) {
+    super(initial, goal);
+    this.step = step; this.limit = limit;
+    this.potential = potential ?? ((s) => this.defaultPotential(s));
+  }
+  /** The blocks do not overlap (touching is allowed). */
+  free([x, y]) { return Math.abs(x) >= 2 || Math.abs(y) >= 2; }
+  /** The distance between the closest points of A and B. */
+  static blocksDistance([x, y]) { return Math.hypot(Math.max(0, Math.abs(x) - 2), Math.max(0, Math.abs(y) - 2)); }
+  /** D(A, Goal)^2 + D(B, Goal)^2 + 1 / D(A, B)^2, infinite when the blocks touch. */
+  defaultPotential(state) {
+    const d = SlidingManipulatorsProblem.blocksDistance(state);
+    return (state[0] - this.goal[0]) ** 2 + (state[1] - this.goal[1]) ** 2 + (d > 0 ? 1 / d ** 2 : Infinity);
+  }
+  /** Move A or B by one step, staying on the rods and in free space. */
+  actions(state) {
+    const s = this.step;
+    return [[s, 0], [-s, 0], [0, s], [0, -s]].filter((m) => {
+      const t = vectorAdd(state, m);
+      return t.every((c) => Math.abs(c) <= this.limit) && this.free(t);
+    });
+  }
+  result(state, action) { return vectorAdd(state, action); }
+  /** Hill climbing maximises, so the value is minus the potential. */
+  value(state) { return -this.potential(state); }
+}
+
+/**
+ * [Exercise 3.9] The shortest path between two points of a plane with convex polygonal
+ * obstacles: the states are the start, the goal and the vertices of the obstacles, and an
+ * action goes straight to a state visible from the current one. The obstacles have
+ * coordinates and entry(p, q), as the PolygonObstacles of agents.js.
+ */
+export class PolygonNavigationProblem extends Problem {
+  constructor(initial, goal, obstacles) {
+    super(initial, goal);
+    this.obstacles = obstacles;
+    this.points = [goal, ...obstacles.flatMap((o) => o.coordinates)];
+  }
+  /** Can one go from p to q without entering an obstacle? */
+  visible(p, q) { return this.obstacles.every((o) => o.entry(p, q) === null); }
+  actions(state) { return this.points.filter((q) => stateKey(q) !== stateKey(state) && this.visible(state, q)); }
+  result(state, action) { return action; }
+  pathCost(c, state1, action, state2) { return c + distance(state1, state2); }
+  h(node) { return distance(node.state, this.goal); }
+}
+
+/**
+ * [Exercise 4.12] A problem-solving agent for the PolygonWorld of agents.js. It knows the
+ * obstacles and the goal but not its own position, which it finds by matching the percept (the
+ * visible vertices, relative to itself) with the map; it then follows the shortest path to the
+ * goal, and at the goal returns [0, 0]. When it finds itself where it did not plan to be (a
+ * motion error) it recovers by one of three schemes: 'back' goes back to where the failed move
+ * started and resumes the old plan, 'route' heads for the closest point of the old route and
+ * resumes from there, 'replan' plans a new route to the goal. Its commentary is in this.log.
+ */
+export class PolygonNavigationAgentProgram extends SimpleProblemSolvingAgentProgram {
+  constructor(obstacles, goal, recovery = 'replan', tolerance = 1e-6) {
+    super();
+    Object.assign(this, { obstacles, goal, recovery, tolerance });
+    this.vertices = obstacles.flatMap((o) => o.coordinates);
+    this.route = []; // the points still to visit
+    this.expected = null; // where the last move should have taken the agent
+    this.previous = null; // where the last move started
+    this.log = [];
+  }
+  /** Localise: the position p such that the vertices visible from p, relative to p, are exactly
+   * the percept (each location is assumed to have a different view). */
+  updateState(state, percept) {
+    if (!percept.length) return state;
+    const order = (a, b) => a[0] - b[0] || a[1] - b[1], seen = [...percept].sort(order);
+    for (const v of this.vertices) {
+      const p = [v[0] - seen[0][0], v[1] - seen[0][1]];
+      const view = this.vertices.filter((w) => this.obstacles.every((o) => o.entry(p, w) === null))
+        .map((w) => [w[0] - p[0], w[1] - p[1]]).sort(order);
+      if (view.length === seen.length && view.every((a, i) => distance(a, seen[i]) < this.tolerance)) return p;
+    }
+    return state;
+  }
+  /** The points after start on the shortest path from start to goal. */
+  path(start, goal) {
+    const node = astarSearch(new PolygonNavigationProblem(start, goal, this.obstacles));
+    return node ? node.pathStates().slice(1) : [];
+  }
+  at(p, q) { return q !== null && distance(p, q) < this.tolerance; }
+  /** Rebuild the route after a motion error, by the chosen scheme. */
+  recover(position) {
+    const old = [this.expected, ...this.route];
+    if (this.recovery === 'back') this.route = [...this.path(position, this.previous), ...old];
+    else if (this.recovery === 'route') {
+      const closest = old.reduce((b, q, i) => (distance(position, q) < distance(position, old[b]) ? i : b), 0);
+      this.route = [...this.path(position, old[closest]), ...old.slice(closest + 1)];
+    } else this.route = this.path(position, this.goal);
+    this.log.push(`motion error: at ${position} instead of ${this.expected}, ${this.recovery}`);
+  }
+  program(percept) {
+    this.state = this.updateState(this.state, percept);
+    const position = this.state;
+    if (this.at(position, this.goal)) {
+      this.log.push('at the goal');
+      this.route = []; this.expected = null;
+      return [0, 0];
+    }
+    if (this.expected !== null && !this.at(position, this.expected)) this.recover(position);
+    if (!this.route.length) {
+      this.log.push(`localised at ${position}, planning`);
+      this.route = this.path(position, this.goal);
+    }
+    this.previous = position;
+    this.expected = this.route.shift();
+    return [this.expected[0] - position[0], this.expected[1] - position[1]];
+  }
+}
+
 /** Shortest path on a grid with obstacles: unit steps along directions (4 by default),
  * h is the Manhattan distance to the goal. */
 export class GridProblem extends Problem {
