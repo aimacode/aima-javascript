@@ -58,7 +58,16 @@ test('romaniaMap (Figure 3.1) is undirected and has locations', () => {
   assert.equal(romaniaMap.get('Pitesti', 'Bucharest'), 101);
   assert.equal(romaniaMap.nodes().length, 20);
   assert.equal(romania().findMinEdge(), 70);
-  assert.equal(romania().h(new Node('Arad')), 350);
+  // the straight-line distances to Bucharest of Figure 3.16, from the coordinates for other goals
+  assert.equal(romania().h(new Node('Arad')), 366);
+  assert.equal(new GraphProblem('Arad', 'Sibiu', romaniaMap).h(new Node('Arad')), 121);
+});
+
+test('A* from Arad expands Rimnicu before Fagaras, as in Figure 3.18', () => {
+  const expanded = [], original = Node.prototype.expand, p = romania();
+  Node.prototype.expand = function (problem) { expanded.push([this.state, this.pathCost + p.h(this)]); return original.call(this, problem); };
+  try { astarSearch(p); } finally { Node.prototype.expand = original; }
+  assert.deepEqual(expanded, [['Arad', 366], ['Sibiu', 393], ['Rimnicu', 413], ['Fagaras', 415], ['Pitesti', 417]]);
 });
 
 test('breadthFirstTreeSearch and depthFirstTreeSearch (tree search)', () => {

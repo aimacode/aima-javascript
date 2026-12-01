@@ -901,6 +901,15 @@ romaniaMap.locations = {
   Mehadia: [168, 339], Neamt: [406, 537], Oradea: [131, 571], Pitesti: [320, 368], Rimnicu: [233, 410],
   Sibiu: [207, 457], Timisoara: [94, 410], Urziceni: [456, 350], Vaslui: [509, 444], Zerind: [108, 531],
 };
+/** [Figure 3.16] The straight-line distances to Bucharest of the book, the heuristic of the problems
+ * with that goal (the coordinates above round them differently). */
+romaniaMap.straightLineDistances = {
+  Bucharest: {
+    Arad: 366, Bucharest: 0, Craiova: 160, Drobeta: 242, Eforie: 161, Fagaras: 176, Giurgiu: 77, Hirsova: 151,
+    Iasi: 226, Lugoj: 244, Mehadia: 241, Neamt: 234, Oradea: 380, Pitesti: 100, Rimnicu: 193, Sibiu: 253,
+    Timisoara: 329, Urziceni: 80, Vaslui: 199, Zerind: 374,
+  },
+};
 
 /** [Section 4.3.1] The erratic vacuum world: State_1..State_8 are DDL, DDR, DCL, DCR,
  * CDL, CDR, CCL, CCR (left square, right square, agent position); each action maps
@@ -940,10 +949,14 @@ export class GraphProblem extends Problem {
     for (const d of Object.values(this.graph.graphDict)) m = Math.min(m, ...Object.values(d));
     return m;
   }
+  /** The straight-line distance to the goal: from the graph's table of distances to the goal when it
+   * has one, otherwise from the locations of the cities. */
   h(node) {
+    const s = node instanceof Node ? node.state : node;
+    const table = this.graph.straightLineDistances?.[this.goal];
+    if (table && s in table) return table[s];
     const locs = this.graph.locations;
     if (!locs) return Infinity;
-    const s = node instanceof Node ? node.state : node;
     return Math.trunc(distance(locs[s], locs[this.goal]));
   }
 }
