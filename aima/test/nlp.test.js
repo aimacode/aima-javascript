@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  words, canonicalize, UnigramWordModel, NgramWordModel, NgramCharModel, UnigramCharModel, viterbiSegment,
+  words, unicodeWords, canonicalize, UnigramWordModel, NgramWordModel, NgramCharModel, UnigramCharModel, viterbiSegment,
   IRSystem, UnixConsultant, shiftEncode, rot13, bigrams, ShiftDecoder, PermutationDecoder, Page, HITS,
   relevantPages, expandPages, Rules, Lexicon, Grammar, ProbRules, ProbLexicon, ProbGrammar, E0, E_, E_Prob_Chomsky,
   E_Prob_Chomsky_, Chart, CYKParse, subspan, parseTreebank, treeWords, treeTraces, sentenceTree,
@@ -27,6 +27,11 @@ test('N-Gram-Models: the most frequent words and n-grams of Flatland', () => {
   assert.equal(P1.samples(10, rng).split(' ').length, 10);
   assert.equal(P3.samples(10, rng).split(' ').length, 10);
   assert.ok(words("``EGAD!'' Edgar cried.").join() === 'egad,edgar,cried' && canonicalize("``EGAD!'' Edgar cried.") === 'egad edgar cried');
+});
+
+test('unicodeWords keeps the accented letters that words drops', () => {
+  assert.deepEqual(words('Été, Mädchen!'), ['t', 'm', 'dchen']);
+  assert.deepEqual(unicodeWords('Été, Mädchen! 3 Äpfel'), ['été', 'mädchen', 'äpfel']);
 });
 
 test('N-Gram-Char-Model: characters of words with a start marker', () => {
