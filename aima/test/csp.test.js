@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   mulberry32, CSP, KeyedSet, AC3, AC3b, AC4, revise, noArcHeuristic, domJUp, backtrackingSearch,
-  firstUnassignedVariable, mrv, lcv, numLegalValues, forwardChecking, mac, noInference, minConflicts,
+  firstUnassignedVariable, mrv, degree, mrvDegree, numUnassignedNeighbors, lcv, numLegalValues, forwardChecking, mac, noInference, minConflicts,
   treeCspSolver, topologicalSort, UniversalDict, MapColoringCSP, parseNeighbors, australiaCsp, usaCsp,
   differentValuesConstraint, NQueensCSP, queenConstraint, Sudoku, easy1, harder1, Zebra, NaryCSP,
   Constraint, allDiffConstraint, isConstraint, noHeuristic, satUp, ACSolver, ACSearchSolver, acSolver,
@@ -121,6 +121,27 @@ test('variable and value ordering: first unassigned, mrv, lcv', () => {
   assert.deepEqual(lcv('A', {}, q), [0, 1, 2, 3, 4, 5]);
   const r = new CSP(null, { A: [0, 1, 2], B: [0, 1, 2] }, parseNeighbors('A: B'), (X, x, Y, y) => x >= y);
   assert.deepEqual(lcv('A', {}, r), [2, 1, 0]);
+});
+
+test('degree heuristic, alone and as tie-breaker of mrv', () => {
+  // SA borders five regions, T none
+  const au = australiaCsp();
+  assert.equal(degree({}, au), 'SA');
+  assert.equal(numUnassignedNeighbors(au, 'NT', { SA: 'R' }), 2);
+  // every region has three legal colors at the start, so mrv alone ties and the degree picks SA
+  assert.equal(mrvDegree({}, australiaCsp()), 'SA');
+  // after SA and NT, WA and Q have one legal color each; Q borders the unassigned NSW, WA nobody
+  assert.equal(mrvDegree({ SA: 'R', NT: 'G' }, australiaCsp()), 'Q');
+  // without inference only the assigned variable is pruned, yet mrv still sees that WA has one color left
+  const ni = australiaCsp();
+  ni.suppose('SA', 'R');
+  ni.suppose('NT', 'G');
+  assert.equal(numLegalValues(ni, 'WA', { SA: 'R', NT: 'G' }), 1);
+  assert.equal(mrvDegree({ SA: 'R', NT: 'G' }, ni), 'Q');
+  for (const sel of [degree, mrvDegree]) {
+    const csp = australiaCsp();
+    assert.ok(solves(csp, backtrackingSearch(csp, sel, lcv, forwardChecking)));
+  }
 });
 
 test('forward checking, MAC and no inference', () => {
