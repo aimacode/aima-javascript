@@ -561,6 +561,9 @@ test('edge cases: naive Bayes with one example, one value, zero counts and unkno
   const g = new DataSet({ examples: [[0, 'a'], [0.2, 'a'], [10, 'b'], [10.2, 'b']] });
   assert.equal(NaiveBayesLearner(g)([1]), 'a');
   assert.equal(NaiveBayesLearner(new DataSet({ examples: [[1, 'x'], [3, 'x']] }))([100]), 'x');
+  // one example per class leaves the deviations undefined: the nearer example decides
+  const single = NaiveBayesLearner(new DataSet({ examples: [[0, 'a'], [10, 'b']] }));
+  assert.deepEqual([single([1]), single([9])], ['a', 'b']);
   // a symbol that one class has never produced rules that class out
   const dist = new Map([[['A', 0.9], new CountingProbDist('aa')], [['B', 0.1], new CountingProbDist('ab')]]);
   const nb = NaiveBayesLearner(dist, true, true);

@@ -1270,14 +1270,20 @@ export function NaiveBayesDiscrete(dataset) {
     (p, attr) => p * attrDists.get(`${tv}\u0000${attr}`).get(example[attr]), targetDist.get(tv)));
 }
 
-/** Naive Bayes with Gaussian inputs: the mean and deviation of each input given the target value. */
+/** Naive Bayes with Gaussian inputs: the mean and deviation of each input given the target value.
+ * The densities are summed as logarithms, and a deviation that one example (NaN) or equal values
+ * (0) leave undefined is raised to 1e-9, so that the nearest mean still decides. */
 export function NaiveBayesContinuous(dataset) {
   const { means, deviations } = dataset.findMeansAndDeviations();
   const targetVals = dataset.values[dataset.target];
   const targetDist = new CountingProbDist(targetVals);
   for (const e of dataset.examples) targetDist.add(e[dataset.target]);
+  const logDensity = (mu, sigma, x) => {
+    const s = sigma > 1e-9 ? sigma : 1e-9;
+    return -0.5 * ((x - mu) / s) ** 2 - Math.log(Math.sqrt(2 * Math.PI) * s);
+  };
   return (example) => argmax(targetVals, (tv) => dataset.inputs.reduce(
-    (p, attr) => p * gaussian(means[tv][attr], deviations[tv][attr], example[attr]), targetDist.get(tv)));
+    (l, attr) => l + logDensity(means[tv][attr], deviations[tv][attr], example[attr]), Math.log(targetDist.get(tv))));
 }
 
 function invert(M) {
