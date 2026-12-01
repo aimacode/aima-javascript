@@ -30,6 +30,14 @@ function hardPerceptron(X, y, w0 = 0, epochs = 1000, alpha = 1) {
   return [w, -1];
 }
 
+// A decision tree as a string: attr{value: subtree, ...} for a fork, the result for a leaf
+const show = (t) => (t instanceof DecisionFork
+  ? `${t.attr}{${[...t.branches].sort(([a], [b]) => a - b).map(([v, b]) => `${v}: ${show(b)}`).join(', ')}}` : String(t.result));
+
+// Is the hard-threshold perceptron rule separating the examples within the given epochs? (it converges
+// on every linearly separable set; for the small sets here 1000 epochs are far more than enough)
+const separable = (X, y, epochs = 1000) => hardPerceptron(X, y, 0, epochs)[1] >= 0;
+
 // 18-Learning-From-Examples/ex_8
 test('ch18_ex8: the root of the learned tree has the largest information gain', () => {
   const examples = [[1, 0, 0, 0], [1, 0, 1, 0], [0, 1, 0, 0], [1, 1, 1, 1], [1, 1, 0, 1]];
@@ -44,6 +52,36 @@ test('ch18_ex8: the root of the learned tree has the largest information gain', 
   const gains = [0, 1, 2].map(gain);
   assert.equal(tree.attr, gains.indexOf(Math.max(...gains)));
   assert.equal(tree.attr, 1);
+  // as in the community answer: the gains at the root and at the node A2 = 1, and y = A1 and A2
+  assert.deepEqual(gains.map((g) => g.toFixed(3)), ['0.171', '0.420', '0.020']);
+  const below = examples.filter((e) => e[1] === 1);
+  const gainBelow = (a) => I(below) - [0, 1].reduce((sum, v) => {
+    const sub = below.filter((e) => e[a] === v);
+    return sum + (sub.length / below.length) * I(sub);
+  }, 0);
+  assert.deepEqual([0, 2].map((a) => gainBelow(a).toFixed(3)), ['0.918', '0.252']);
+  assert.equal(show(tree), '1{0: 0, 1: 0{0: 0, 1: 1}}');
+});
+
+// 18-Learning-From-Examples/ex_5
+test('ch18_ex5: on (A and B) or (not A and C) the greedy tree does not start from A', () => {
+  const examples = [];
+  for (let k = 0; k < 4; k++) for (const [a, b, c] of bits(3)) examples.push([a, b, c, (a && b) || (!a && c) ? 1 : 0]);
+  const tree = DecisionTreeLearner(new DataSet({ examples, target: 3 }));
+  assert.ok([1, 2].includes(tree.attr)); // as in the community answer: A has gain 0
+  assert.equal(leaves(tree), 6); // as in the community answer, against 4 for the tree rooted at A
+  for (const e of examples) assert.equal(tree.predict(e), e[3]);
+});
+
+// 18-Learning-From-Examples/ex_6
+test('ch18_ex6: the constant that minimizes the absolute and the squared error', () => {
+  for (const [p, n] of [[3, 1], [1, 4], [2, 2], [7, 3]]) {
+    const grid = Array.from({ length: 10001 }, (_, i) => i / 10000);
+    const abs = grid.map((x) => p * (1 - x) + n * x), sq = grid.map((x) => p * (1 - x) ** 2 + n * x ** 2);
+    close(Math.min(...abs), Math.min(p, n)); // as in the community answer
+    assert.ok(Math.abs(grid[sq.indexOf(Math.min(...sq))] - p / (p + n)) < 1e-4); // as in the community answer
+    close(Math.min(...sq), (p * n) / (p + n), 1e-6 * p); // as in the community answer
+  }
 });
 
 // The least number of forks of a tree consistent with the examples (Boolean attributes)
@@ -85,6 +123,31 @@ test('ch18_ex14: leave-one-out of the majority classifier on 100 + 100 examples 
   assert.equal(errV, 1);
 });
 
+// 18-Learning-From-Examples/ex_15
+test('ch18_ex15: the number of random examples before a contradiction', () => {
+  // the smallest m with P(contradiction among m random examples) >= 1/2, tracking the distribution of the
+  // number of distinct inputs seen without contradiction
+  const examplesToContradiction = (n) => {
+    const size = 2 ** n;
+    let dist = new Map([[0, 1]]), m = 0;
+    while (1 - [...dist.values()].reduce((a, b) => a + b, 0) < 0.5) {
+      const next = new Map();
+      for (const [k, p] of dist) {
+        next.set(k + 1, (next.get(k + 1) ?? 0) + (p * (size - k)) / size);
+        next.set(k, (next.get(k) ?? 0) + (p * k) / size / 2);
+      }
+      dist = next;
+      m++;
+    }
+    return m;
+  };
+  for (const [n, exact, approx] of [[4, 8, '6.7'], [6, 14, '13.3'], [8, 28, '26.6'], [10, 54, '53.3'], [12, 108, '106.6'],
+    [16, 427, '426.3'], [20, 1706, '1705.1']]) {
+    assert.equal(examplesToContradiction(n), exact); // as in the community answer
+    assert.equal(Math.sqrt(2 ** (n + 2) * Math.log(2)).toFixed(1), approx); // as in the community answer
+  }
+});
+
 // 18-Learning-From-Examples/ex_16
 test('ch18_ex16: a decision list consistent with the eight examples', () => {
   const examples = [[1, 0, 0, 0, 1], [1, 0, 1, 1, 1], [0, 1, 0, 0, 1], [0, 1, 1, 0, 0],
@@ -93,6 +156,31 @@ test('ch18_ex16: a decision list consistent with the eight examples', () => {
   for (const e of examples) assert.equal(h(e), e[4]);
   // every test of the list but the final default has at most two attributes
   assert.ok(h.decisionList.every(([t]) => t.length <= 2));
+});
+
+// 18-Learning-From-Examples/ex_17
+test('ch18_ex17: or as a decision tree and as a decision list', () => {
+  const examples = bits(2).map(([a, b]) => [a, b, a || b ? 1 : 0]);
+  assert.equal(leaves(DecisionTreeLearner(new DataSet({ examples, target: 2 }))), 3); // as in the community answer
+  const list = [[(x) => !x[0] && !x[1], 0], [() => true, 1]];
+  const firstMatch = (x) => list.find(([t]) => t(x))[1];
+  assert.ok(list.length === 2 && examples.every((e) => firstMatch(e) === e[2])); // as in the community answer
+});
+
+// 18-Learning-From-Examples/ex_19
+test('ch18_ex19: the median minimizes the absolute loss', () => {
+  const ys = [7, 6, 8, 4, 7, 11, 100], l1 = (c) => ys.reduce((sum, y) => sum + Math.abs(y - c), 0);
+  const grid = Array.from({ length: 120001 }, (_, i) => i / 1000), losses = grid.map(l1);
+  assert.ok([...ys].sort((a, b) => a - b)[3] === 7 && grid[losses.indexOf(Math.min(...losses))] === 7 && Math.min(...losses) === 102); // as in the community answer
+  assert.ok(ys.reduce((a, b) => a + b) === 143 && (143 / 7).toFixed(2) === '20.43'); // as in the community answer
+});
+
+// 18-Learning-From-Examples/ex_20
+test('ch18_ex20: the median minimizes the absolute loss, second version', () => {
+  const ys = [4, 2, 8, 4, 9, 11, 100], l1 = (c) => ys.reduce((sum, y) => sum + Math.abs(y - c), 0);
+  const grid = Array.from({ length: 120001 }, (_, i) => i / 1000), losses = grid.map(l1);
+  assert.ok([...ys].sort((a, b) => a - b)[3] === 8 && grid[losses.indexOf(Math.min(...losses))] === 8 && Math.min(...losses) === 110); // as in the community answer
+  assert.ok(ys.reduce((a, b) => a + b) === 138 && (138 / 7).toFixed(2) === '19.71'); // as in the community answer
 });
 
 // 18-Learning-From-Examples/ex_21
@@ -206,6 +294,43 @@ test('ch18_ex27: the 14 examples: a consistent tree, and a perceptron that separ
   const [w, epochs] = hardPerceptron(X, T);
   assert.ok(epochs >= 0);
   X.forEach((x, j) => assert.equal(x.reduce((s, v, k) => s + v * w[k], 0) > 0 ? 1 : 0, T[j]));
+  // as in the community answer: output 1 when w.x > 0, zero initial weights; the epoch error-free is the
+  // 4th with rate 1 and the 10th with rate 0.1
+  assert.deepEqual([w, epochs], [[0, 2, 0, 1, -1, -2, 1], 3]);
+  const [w01, epochs01] = hardPerceptron(X, T, 0, 1000, 0.1);
+  [-0.1, 0.4, 0, 0.2, -0.1, -0.3, 0.1].forEach((x, k) => close(w01[k], x, 1e-12));
+  assert.equal(epochs01, 9);
+  // the tree of the answer (under I1 = 0, I3 and I5 tie) and the information gains at the root
+  assert.ok(tree.attr === 0 && [2, 4].includes(tree.branches.get(0).attr));
+  assert.equal(show(tree.branches.get(1)), '2{0: 5{0: 0, 1: 1}, 1: 1}');
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((a) => gain(examples, a).toFixed(3)), ['0.408', '0.015', '0.061', '0.015', '0.015', '0.015']);
+});
+
+// 18-Learning-From-Examples/ex_26
+test('ch18_ex26: the number of threshold functions of n Boolean inputs', () => {
+  const thresholdFunctions = (n) => {
+    const inputs = bits(n).map((x) => [1, ...x]);
+    return bits(2 ** n).filter((f) => separable(inputs, f)).length;
+  };
+  assert.deepEqual([1, 2, 3].map(thresholdFunctions), [4, 14, 104]); // as in the community answer
+});
+
+// 18-Learning-From-Examples/ex_28
+test('ch18_ex28: the gradient of the log likelihood of logistic regression', () => {
+  const rng = mulberry32(28), normal = () => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
+  const sigmoid = (z) => 1 / (1 + Math.exp(-z));
+  for (let t = 0; t < 20; t++) {
+    const w = [0, 1, 2, 3].map(normal), x = [1, normal(), normal(), normal()];
+    const p = (v) => sigmoid(v.reduce((sum, vi, i) => sum + vi * x[i], 0)), h = 1e-6;
+    for (let i = 0; i < 4; i++) {
+      const plus = w.map((v, k) => (k === i ? v + h : v)), minus = w.map((v, k) => (k === i ? v - h : v));
+      const dLogP = (Math.log(p(plus)) - Math.log(p(minus))) / (2 * h);
+      const dLog1mP = (Math.log(1 - p(plus)) - Math.log(1 - p(minus))) / (2 * h);
+      const near = (a, b) => Math.abs(a - b) <= Math.max(1e-5 * Math.abs(b), 1e-8);
+      assert.ok(near(dLogP, (1 - p(w)) * x[i])); // as in the community answer
+      assert.ok(near(dLog1mP, -p(w) * x[i])); // as in the community answer
+    }
+  }
 });
 
 // 18-Learning-From-Examples/ex_29
@@ -272,6 +397,13 @@ test('ch18_ex33: three points in the plane are always separable, the XOR four ar
   }
   const four = bits(2).map((x) => [1, ...x]);
   assert.equal(hardPerceptron(four, bits(2).map(([a, b]) => a ^ b), 0, 500)[1], -1);
+  // as in the community answer: 4 non-coplanar points in space are always separable, while the
+  // bipyramid with the apexes positive and the middle triangle negative is not
+  const tetrahedron = [[1, 0, 0, 0], [1, 1, 0, 0], [1, 0, 1, 0], [1, 0, 0, 1]];
+  assert.ok(bits(4).every((y) => separable(tetrahedron, y)));
+  assert.ok(!separable([[1, 0, 0, 1], [1, 0, 0, -1], [1, 1, 0, 0], [1, -1, 1, 0], [1, -1, -1, 0]], [1, 1, 0, 0, 0]));
+  // and a point inside the triangle of the other three, labelled differently from them
+  assert.ok(!separable([[1, 0, 0], [1, 3, 0], [1, 0, 3], [1, 1, 1]], [0, 0, 0, 1]));
 });
 
 const distinct = (xs) => [...new Set(xs)];
