@@ -84,7 +84,7 @@ test('ch15_ex3: the divide-and-conquer smoother equals forwardBackward', () => {
       const ev = Array.from({ length: 2 + trial * 2 }, () => rng.random() < 0.5);
       const out = [];
       divideSmooth(hmm, ev, 0, ev.length, hmm.prior, hmm.prior.map(() => 1), out);
-      const sv = forwardBackward(hmm, ev).slice(1);
+      const sv = forwardBackward(hmm, ev);
       out.forEach((d, k) => closeAll(d, sv[k], 1e-12));
       out.forEach((d, k) => closeAll(d, brute(hmm, ev)[k], 1e-12));
     }
@@ -102,7 +102,7 @@ test('ch15_ex4: the most likely state at each step can make an impossible sequen
   const hmm = new HiddenMarkovModel([[1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 1, 0], [0.4, 0.3, 0.3, 0]],
     { y: [0.5, 0.5, 0.5, 0.5] }, [0, 0, 0, 1], ['A', 'B', 'C', 'D']);
   const ev = ['y', 'y'];
-  const sv = forwardBackward(hmm, ev).slice(1);
+  const sv = forwardBackward(hmm, ev);
   const argmax = (v) => v.indexOf(Math.max(...v));
   const flawed = sv.map(argmax);
   assert.deepEqual(flawed.map((i) => hmm.states[i]), ['A', 'C']);
@@ -200,7 +200,7 @@ test('ch15_ex17: filtering and smoothing the sleep DBN on the three given slices
   ev.forEach((o, i) => { for (const [v, val] of Object.entries(o)) e[`${v}_${i + 1}`] = val; });
   const smoothed = [1, 2, 3].map((t) => eliminationAsk(`Sleep_${t}`, e, bn).get(T));
   close(smoothed[2], filtered[2], 1e-12);
-  const sv = forwardBackward(sleepHmm(), [symbol(F, F), symbol(T, F), symbol(T, T)]).slice(1);
+  const sv = forwardBackward(sleepHmm(), [symbol(F, F), symbol(T, F), symbol(T, T)]);
   closeAll(smoothed, sv.map((v) => v[0]), 1e-12);
   // the later red eyes and sleeping lower the belief of enough sleep at t = 1 and 2
   assert.ok(smoothed[0] < filtered[0] && smoothed[1] < filtered[1]);
