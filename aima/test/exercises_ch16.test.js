@@ -39,6 +39,158 @@ function checkCandy(pS, pRS, pWS, pSqA, pBrA) {
 test('ch16_ex6: the candy network with 75% strawberry', () => {
   checkCandy(0.75, 0.7, 0.7, 0.9, 0.9);
   close(enumerationAsk('Red', {}, candy(0.75, 0.7, 0.7, 0.9, 0.9)).get(true), 0.55);
+  // as in the community answer
+  const net = candy(0.75, 0.7, 0.7, 0.9, 0.9);
+  close(enumerationAsk('Red', { Round: true }, net).get(true), 0.37 / 0.55);
+  close(enumerationAsk('Strawberry', { Round: true, Red: true }, net).get(true), 0.3675 / 0.37);
+  assert.equal((0.3675 / 0.37).toFixed(3), '0.993');
+  // the wrapped candies are worth, on average, what the unopened box is worth
+  const [red, brown] = [true, false].map((r) => enumerationAsk('Strawberry', { Red: r }, net).get(true));
+  close(red, 0.525 / 0.55);
+  close(brown, 0.5);
+  close(0.55 * red + 0.45 * brown, 0.75);
+});
+
+// The integral of f over [a, b] by Simpson's rule with n (even) intervals
+function integrate(f, a, b, n = 4000) {
+  const h = (b - a) / n;
+  let sum = f(a) + f(b);
+  for (let i = 1; i < n; i++) sum += (i % 2 ? 4 : 2) * f(a + i * h);
+  return (sum * h) / 3;
+}
+
+// A root of f in [a, b], where f changes sign, by bisection
+function bisect(f, a, b) {
+  let fa = f(a);
+  for (let i = 0; i < 200; i++) {
+    const m = (a + b) / 2, fm = f(m);
+    if ((fm < 0) === (fa < 0)) { a = m; fa = fm; } else b = m;
+  }
+  return (a + b) / 2;
+}
+
+// The standard normal density and distribution function (the latter by integration of the former)
+const pdf = (x) => Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI);
+const cdf = (x) => 0.5 + Math.sign(x) * integrate(pdf, 0, Math.abs(x), 200);
+
+// The expected maximum of k independent standard normal variables
+const expectedMaxNormal = (k) => integrate((x) => x * k * pdf(x) * cdf(x) ** (k - 1), -12, 12, 2000);
+
+// 16-Making-Simple-Decisions/ex_1
+test('ch16_ex1: calibration of 20 quartile intervals', () => {
+  const comb = (n, k) => (k === 0 ? 1 : (comb(n - 1, k - 1) * n) / k);
+  let hits = 0;
+  for (let k = 0; k <= 5; k++) hits += comb(20, k);
+  // at most 5 of 20 calibrated quartile intervals hit
+  assert.equal((hits / 2 ** 20).toFixed(2), '0.02'); // as in the community answer
+  assert.equal(Math.sqrt(20 * 0.5 * 0.5).toFixed(1), '2.2'); // as in the community answer
+});
+
+// 16-Making-Simple-Decisions/ex_2
+test('ch16_ex2: the optimizer curse with 4 and 10 choices', () => {
+  const [e4, e10] = [expectedMaxNormal(4), expectedMaxNormal(10)];
+  assert.ok(e4.toFixed(2) === '1.03' && e10.toFixed(2) === '1.54'); // as in the community answer
+  assert.equal((e10 - e4).toFixed(2), '0.51'); // as in the community answer
+});
+
+// 16-Making-Simple-Decisions/ex_3
+test('ch16_ex3: the optimizer curse with 5 and 11 choices', () => {
+  const [e5, e11] = [expectedMaxNormal(5), expectedMaxNormal(11)];
+  assert.ok(e5.toFixed(2) === '1.16' && e11.toFixed(2) === '1.59'); // as in the community answer
+  assert.equal((e11 - e5).toFixed(2), '0.42'); // as in the community answer
+});
+
+// 16-Making-Simple-Decisions/ex_4
+test('ch16_ex4: the St. Petersburg paradox with a logarithmic utility', () => {
+  const a = 3, b = 1;
+  let eu = 0;
+  for (let n = 1; n < 200; n++) eu += 2 ** -n * (a * n + b);
+  close(eu, 2 * a + b); // as in the community answer
+  close(eu, a * Math.log2(4) + b); // as in the community answer
+  const maxPrice = (k) => bisect((c) => {
+    let g = 0;
+    for (let n = 1; n < 200; n++) g += 2 ** -n * Math.log2(k - c + 2 ** n);
+    return g - Math.log2(k);
+  }, 0, k + 1.999);
+  const table = [[1, '2.82'], [10, '4.97'], [100, '7.79'], [1000, '10.95'], [10000, '14.24'], [1e6, '20.87'], [1e9, '30.84']];
+  for (const [k, price] of table) assert.equal(maxPrice(k).toFixed(2), price, String(k)); // as in the community answer
+});
+
+// 16-Making-Simple-Decisions/ex_10
+test('ch16_ex10: the lottery ticket', () => {
+  close(10 / 50 + 1e6 / 2e6 - 1, -0.3); // as in the community answer
+  // EU(buy) = (1/50) 10 U1 + U_M / 2e6 > U1  <=>  U_M > 1.6e6 U1 (with U1 = U(S_k+1) = 1)
+  const euBuy = (uMillion) => 10 / 50 + uMillion / 2e6;
+  close(euBuy(1.6e6), 1); // as in the community answer
+  assert.ok(euBuy(1600001) > 1 && 1 > euBuy(1e6));
+});
+
+// 16-Making-Simple-Decisions/ex_11
+test('ch16_ex11: an exponential utility through the certainty equivalent 3000', () => {
+  const M2 = 10000, U = (x, R) => (1 - Math.exp(-x / R)) / (1 - Math.exp(-M2 / R));
+  // certainty equivalent 3000 for [0.5, 10000; 0.5, 0]
+  const R = bisect((r) => U(3000, r) - 0.5, 100, 1e6);
+  assert.equal(Math.round(R / 10) * 10, 5550); // as in the community answer
+  for (const [m, p] of [[500, '0.10'], [1000, '0.20'], [2000, '0.36'], [3000, '0.50'], [5000, '0.71'], [7500, '0.89']]) {
+    assert.equal(U(m, R).toFixed(2), p); // as in the community answer
+  }
+});
+
+// [U(sure), EU([p, prize; 1 - p, 0]), certainty equivalent] for U(x) = -exp(-x / R)
+function exponentialUtilityLottery(R, sure, p, prize) {
+  const U = (x) => -Math.exp(-x / R), eu = p * U(prize) + (1 - p) * U(0);
+  return [U(sure), eu, -R * Math.log(-eu)];
+}
+
+// The R at which 100 for sure ~ [0.5, 500; 0.5, 0] with U(x) = -exp(-x / R)
+const indifferenceR = () => bisect((R) => -Math.exp(-100 / R) + 0.5 * Math.exp(-500 / R) + 0.5, 10, 10000);
+
+// 16-Making-Simple-Decisions/ex_14
+test('ch16_ex14: exponential utility with R = 500', () => {
+  const [sure, lottery, ce] = exponentialUtilityLottery(500, 500, 0.6, 5000);
+  assert.ok(sure.toFixed(4) === '-0.3679' && lottery.toFixed(4) === '-0.4000'); // as in the community answer
+  assert.ok(sure > lottery && Math.round(ce) === 458); // as in the community answer
+  const R = indifferenceR();
+  assert.ok(R.toFixed(2) === '152.38' && Math.exp(-100 / R).toFixed(4) === '0.5188'); // as in the community answer
+});
+
+// 16-Making-Simple-Decisions/ex_15
+test('ch16_ex15: exponential utility with R = 400', () => {
+  const [sure, lottery, ce] = exponentialUtilityLottery(400, 400, 0.6, 5000);
+  assert.ok(sure.toFixed(4) === '-0.3679' && lottery.toFixed(4) === '-0.4000'); // as in the community answer
+  assert.ok(sure > lottery && Math.round(ce) === 367); // as in the community answer
+  assert.equal(Math.round(indifferenceR()), 152); // as in the community answer
+});
+
+// 16-Making-Simple-Decisions/ex_16
+test('ch16_ex16: two games of equal mean, risk aversion prefers the one of smaller variance', () => {
+  const game1 = [[0.5, 100], [0.5, 0]], game2 = [[0.25, 100], [0.5, 50], [0.25, 0]];
+  const mean = (g) => g.reduce((s, [p, x]) => s + p * x, 0), variance = (g) => g.reduce((s, [p, x]) => s + p * (x - mean(g)) ** 2, 0);
+  assert.ok(mean(game1) === 50 && mean(game2) === 50); // as in the community answer
+  assert.ok(variance(game1) === 2500 && variance(game2) === 1250); // as in the community answer
+  const eu = (g, U) => g.reduce((s, [p, x]) => s + p * U(x), 0);
+  for (const U of [Math.sqrt, (x) => Math.log(1 + x)]) assert.ok(eu(game2, U) > eu(game1, U)); // risk averse: game 2 preferred
+  assert.ok(eu(game2, (x) => x * x) < eu(game1, (x) => x * x)); // risk seeking: game 1 preferred
+});
+
+// 16-Making-Simple-Decisions/ex_17
+test('ch16_ex17: a value function on three binary attributes and mutual preferential independence', () => {
+  const g = { '0,0': 0, '0,1': 1, '1,1': 2, '1,0': 3 }, V = (x) => 4 * x[0] + g[`${x[1]},${x[2]}`];
+  const outcomes = [];
+  for (const a of [0, 1]) for (const b of [0, 1]) for (const c of [0, 1]) outcomes.push([a, b, c]);
+  assert.deepEqual([...outcomes].sort((x, y) => V(x) - V(y)).map(String),
+    ['0,0,0', '0,0,1', '0,1,1', '0,1,0', '1,0,0', '1,0,1', '1,1,1', '1,1,0']); // as in the community answer
+  // is the order of the outcomes differing only on the pair the same for every value of the third?
+  const independent = ([i, j]) => {
+    const k = 3 - i - j;
+    const order = (z) => [[0, 0], [0, 1], [1, 0], [1, 1]].sort(([a1, b1], [a2, b2]) => {
+      const out = (a, b) => { const x = [0, 0, 0]; x[i] = a; x[j] = b; x[k] = z; return x; };
+      return V(out(a1, b1)) - V(out(a2, b2));
+    }).map(String).join(' ');
+    return order(0) === order(1);
+  };
+  assert.ok(independent([0, 1]) && independent([1, 2])); // as in the community answer
+  assert.ok(!independent([0, 2])); // as in the community answer
 });
 
 // 16-Making-Simple-Decisions/ex_7
@@ -115,6 +267,9 @@ test('ch16_ex21: buying the textbook', () => {
   close(net.euOf(true, []), pPass(0.9, 0.9, 0.5) * 2000 - 100, 1e-6);
   close(net.euOf(false, []), pPass(0.7, 0.8, 0.3) * 2000, 1e-6);
   assert.equal(net.bestAction(), true);
+  // as in the community answer
+  close(net.euOf(true, []), 1620, 1e-6);
+  close(net.euOf(false, []), 1300, 1e-6);
 });
 
 // 16-Making-Simple-Decisions/ex_23
