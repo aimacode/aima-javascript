@@ -38,7 +38,65 @@ test('ch25_ex1: one MCL resample is biased for finite N and tends to the posteri
     const S = monteCarloLocalization({ v: [0, 0], w: 0 }, [-1, true], 2, stay, (z, ray) => (z === -1 ? 1 : sensor(z, ray)), corridor, undefined, rng);
     counts[S[0][1]] += 1;
   }
-  counts.forEach((c, i) => close(c / runs, dists[1][i], 0.03));
+  counts.forEach((c, i) => close(c / runs, dists[1][i], 0.03));  // as in the community answer: Q_N and KL(Q_N, P), KL(P, Q_N) for N = 2, 5, 10
+  const table = [[2, ['0.3681', '0.3042', '0.1639', '0.1639'], '0.1293', '0.1149'], [5, ['0.4886', '0.3115', '0.1000', '0.1000'], '0.0176', '0.0168'],
+    [10, ['0.5328', '0.3006', '0.0833', '0.0833'], '0.0036', '0.0035']];
+  for (const [n, row, klQP, klPQ] of table) {
+    const q = exact(n);
+    assert.deepEqual(q.map((x) => x.toFixed(4)), row);
+    assert.equal(q.reduce((sum, a, i) => sum + a * Math.log(a / posterior[i]), 0).toFixed(4), klQP);
+    assert.equal(q.reduce((sum, a, i) => sum + posterior[i] * Math.log(posterior[i] / a), 0).toFixed(4), klPQ);
+  }
+});
+
+// 25-Robotics/ex_5
+test('ch25_ex5: the inverse kinematics of the two-link arm has two solutions inside its reach', () => {
+  // base 60 cm, upper arm and forearm 40 cm each
+  const forward = (s, e) => [40 * Math.cos(s) + 40 * Math.cos(s + e), 60 + 40 * Math.sin(s) + 40 * Math.sin(s + e)];
+  const inverse = (x, z) => {
+    const rho = Math.hypot(x, z - 60), gamma = Math.atan2(z - 60, x);
+    if (rho > 80) return [];
+    const e = 2 * Math.acos(Math.min(1, rho / 80));
+    return [...new Set([e, -e].map((d) => JSON.stringify([Math.round((gamma - d / 2) * 1e12) / 1e12, Math.round(d * 1e12) / 1e12])))].map((k) => JSON.parse(k));
+  };
+  const rng = mulberry32(5);
+  for (let i = 0; i < 200; i++) {
+    const [x, z] = forward(-Math.PI + 2 * Math.PI * rng(), -3 + 6 * rng()), solutions = inverse(x, z);
+    assert.equal(solutions.length, 2); // as in the community answer: elbow up and elbow down
+    for (const [s, e] of solutions) forward(s, e).forEach((v, k) => close(v, [x, z][k], 1e-9));
+  }
+  assert.equal(inverse(80 * Math.cos(0.3), 60 + 80 * Math.sin(0.3)).length, 1); // as in the community answer: rho = 80
+  assert.deepEqual(inverse(81, 60), []);
+});
+
+// 25-Robotics/ex_9
+test('ch25_ex9: the reachable positions of two noisy rotations are not a Gaussian ellipse', () => {
+  // orientations in degrees after the two rotations
+  const rad = (d) => (d * Math.PI) / 180;
+  const final = (p1, p2) => [Math.cos(rad(p1)) + 2 * Math.cos(rad(p2)), Math.sin(rad(p1)) + 2 * Math.sin(rad(p2))];
+  const [x, y] = final(60, 85);
+  assert.ok(x.toFixed(3) === '0.674' && y.toFixed(3) === '2.858'); // as in the community answer
+  let [xmin, xmax, ymin, ymax, pmin, pmax] = [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity];
+  for (let a = -100; a <= 100; a++) {
+    for (let b = -100; b <= 100; b++) {
+      const phi = 85 + a / 10 + b / 10, [fx, fy] = final(60 + a / 10, phi);
+      [xmin, xmax, ymin, ymax] = [Math.min(xmin, fx), Math.max(xmax, fx), Math.min(ymin, fy), Math.max(ymax, fy)];
+      [pmin, pmax] = [Math.min(pmin, phi), Math.max(pmax, phi)];
+    }
+  }
+  assert.deepEqual([xmin, xmax].map((v) => v.toFixed(3)), ['-0.176', '1.488']); // as in the community answer
+  assert.deepEqual([ymin, ymax].map((v) => v.toFixed(3)), ['2.579', '2.940']); // as in the community answer
+  assert.deepEqual([pmin, pmax], [65, 105]); // as in the community answer
+  assert.deepEqual([[50, 65], [50, 85], [70, 85], [70, 105]].map(([p1, p2]) => final(p1, p2)[1].toFixed(3)), ['2.579', '2.758', '2.932', '2.872']); // as in the community answer
+  // part (c): the mean of points of the unit circle lies inside it
+  const rng = mulberry32(9);
+  let cx = 0, cy = 0;
+  for (let i = 0; i < 20000; i++) {
+    const t = Math.PI / 2 + rad(10) * Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
+    cx += Math.cos(t) / 20000;
+    cy += Math.sin(t) / 20000;
+  }
+  assert.ok(Math.hypot(cx, cy) < 0.99);
 });
 
 // 25-Robotics/ex_2
