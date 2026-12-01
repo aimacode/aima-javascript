@@ -208,10 +208,14 @@ export function domJUp(csp, queue) {
   return new SortedKeyedSet(queue, (arc) => -csp.currDomains[arc[1]].length);
 }
 
+/** A variable with an empty domain makes the CSP inconsistent before any arc is revised. */
+const hasEmptyDomain = (csp) => csp.variables.some((v) => !csp.currDomains[v].length);
+
 /** [Figure 6.3] Make the CSP arc consistent; return [consistent, checks]. */
 export function AC3(csp, queue = null, removals = null, arcHeuristic = domJUp) {
   queue = queue === null ? allArcs(csp) : (queue instanceof KeyedSet ? queue : new KeyedSet(queue));
   csp.supportPruning();
+  if (hasEmptyDomain(csp)) return [false, 0];
   queue = arcHeuristic(csp, queue);
   let checks = 0, revised;
   while (queue.size) {
@@ -244,6 +248,7 @@ export function revise(csp, Xi, Xj, removals, checks = 0) {
 export function AC3b(csp, queue = null, removals = null, arcHeuristic = domJUp) {
   queue = queue === null ? allArcs(csp) : (queue instanceof KeyedSet ? queue : new KeyedSet(queue));
   csp.supportPruning();
+  if (hasEmptyDomain(csp)) return [false, 0];
   queue = arcHeuristic(csp, queue);
   let checks = 0;
   while (queue.size) {
@@ -297,6 +302,7 @@ export function partition(csp, Xi, Xj, checks = 0) {
 export function AC4(csp, queue = null, removals = null, arcHeuristic = domJUp) {
   queue = queue === null ? allArcs(csp) : (queue instanceof KeyedSet ? queue : new KeyedSet(queue));
   csp.supportPruning();
+  if (hasEmptyDomain(csp)) return [false, 0];
   queue = arcHeuristic(csp, queue);
   const key = JSON.stringify;
   const counter = new Map(), supported = new Map(), unsupported = [];
