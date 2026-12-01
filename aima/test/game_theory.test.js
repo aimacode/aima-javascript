@@ -139,3 +139,24 @@ test('edge cases: one strategy, ties, 1 x 1 games, one player, empty elections a
   closeAll(alternatingOffersBargaining(1, 0), [1, 0]);
   closeAll(alternatingOffersBargaining(0, 1), [0, 1]);
 });
+
+test('game theory edge cases: ties, one strategy each, zero values and an empty core', () => {
+  // identical rows and columns: nothing dominates, strongly or weakly, and nothing is eliminated
+  const tie = [[1, 1], [1, 1]];
+  assert.deepEqual(iteratedDominance(tie, tie), [[0, 1], [0, 1]]);
+  assert.deepEqual(iteratedDominance(tie, tie, false), [[0, 1], [0, 1]]);
+  // a game of one strategy each: that profile is the equilibrium, and the only survivor
+  assert.deepEqual(pureNashEquilibria([[5]], [[3]]), [[0, 0]]);
+  assert.deepEqual(iteratedDominance([[5]], [[3]]), [[0], [0]]);
+  // no coalition is worth anything: every share is 0, and the zero payoff is in the core
+  const zero = () => 0;
+  assert.deepEqual([...shapleyValue(['a', 'b', 'c'], zero)], [['a', 0], ['b', 0], ['c', 0]]);
+  assert.ok(isInCore(['a', 'b', 'c'], zero, new Map([['a', 0], ['b', 0], ['c', 0]])));
+  // a single player gets the value of the grand coalition
+  assert.deepEqual([...shapleyValue(['a'], (S) => (S.size ? 7 : 0))], [['a', 7]]);
+  // the three-player majority game (every pair, and the three, are worth 1) has an empty core
+  const majority = (S) => (S.size >= 2 ? 1 : 0), players = ['a', 'b', 'c'];
+  for (const shares of [[1 / 3, 1 / 3, 1 / 3], [1, 0, 0], [0.5, 0.5, 0], [0, 0.5, 0.5]]) {
+    assert.ok(!isInCore(players, majority, new Map(players.map((p, i) => [p, shares[i]]))));
+  }
+});
