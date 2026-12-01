@@ -1220,10 +1220,10 @@ export class CountingProbDist {
     }
   }
 
-  /** The estimated probability of o. */
+  /** The estimated probability of o (0 when nothing has been observed, rather than 0 / 0). */
   get(o) {
     this.smoothFor(o);
-    return this.dictionary.get(CountingProbDist.key(o)) / this.nObs;
+    return this.nObs ? this.dictionary.get(CountingProbDist.key(o)) / this.nObs : 0;
   }
 
   /** The count of o (0 if never seen). */
