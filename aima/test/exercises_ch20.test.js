@@ -83,6 +83,77 @@ test('ch20_ex6: linear regression by gradient descent reaches the normal-equatio
   // the maximum-likelihood deviation is the root mean squared residual
   const sigma = Math.sqrt(examples.reduce((s, [x, y]) => s + (y - b - w * x) ** 2, 0) / n);
   assert.ok(sigma > 0.05 && sigma < 0.2);
+  // as in the community answer: the closed forms of theta_1 and theta_2
+  const theta1 = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+  close(theta1, h.weights[1], 1e-6);
+  close((sy - theta1 * sx) / n, h.weights[0], 1e-6);
+});
+
+// 20-Learning-Probabilistic-Models/ex_3
+test('ch20_ex3: Ann sells the bag unopened up to 16 candies, and unwraps until the first lime above', () => {
+  // the hypotheses by lime fraction; the value of a cherry and a lime to Ann (a) and to Bob (b)
+  const prior = new Map([[0, 0.1], [0.25, 0.2], [0.5, 0.4], [0.75, 0.2], [1, 0.1]]), [ca, la, cb, lb] = [2, 1, 1, 4];
+  // the expected utility to Ann of the optimal stopping policy for a bag of n candies
+  const value = (n) => {
+    const memo = new Map();
+    const v = (cherries, lime) => {
+      const left = n - cherries - lime, key = `${cherries},${lime}`;
+      if (left === 0) return 0;
+      if (memo.has(key)) return memo.get(key);
+      const w = [...prior].map(([t, p]) => [t, p * t ** lime * (1 - t) ** cherries]), z = w.reduce((sum, [, x]) => sum + x, 0);
+      const pLime = w.reduce((sum, [t, x]) => sum + (t * x) / z, 0);
+      const sell = left * (cb + (lb - cb) * pLime);
+      let unwrap = 0;
+      if (pLime > 0) unwrap += pLime * (la + v(cherries, lime + 1));
+      if (pLime < 1) unwrap += (1 - pLime) * (ca + v(cherries + 1, lime));
+      const best = Math.max(sell, unwrap);
+      memo.set(key, best);
+      return best;
+    };
+    return v(0, 0);
+  };
+  for (const n of [10, 16]) close(value(n), 2.5 * n); // as in the community answer: sell unopened
+  for (const n of [17, 20, 40]) close(value(n), 2.6 * n - 1.63, 0.01); // as in the community answer: unwrap until the first lime
+  assert.equal(value(20).toFixed(2), '50.37'); // as in the community answer
+});
+
+// 20-Learning-Probabilistic-Models/ex_8
+test('ch20_ex8: the beta distribution: normalization, mean, mode and the limit of small parameters', () => {
+  // the gamma function by the Lanczos approximation (g = 7)
+  const coef = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059,
+    12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+  const gamma = (z) => {
+    if (z < 0.5) return Math.PI / (Math.sin(Math.PI * z) * gamma(1 - z));
+    z -= 1;
+    let x = coef[0];
+    for (let i = 1; i < 9; i++) x += coef[i] / (z + i);
+    const t = z + 7.5;
+    return Math.sqrt(2 * Math.PI) * t ** (z + 0.5) * Math.exp(-t) * x;
+  };
+  // the integral of t^(a-1) (1-t)^(b-1) over [0, 1], with t = sin^2(u) to remove the singular ends (Simpson's rule)
+  const betaIntegral = (a, b, n = 20000) => {
+    const f = (u) => 2 * Math.sin(u) ** (2 * a - 1) * Math.cos(u) ** (2 * b - 1), h = Math.PI / 2 / n;
+    let sum = 0;
+    for (let i = 0; i <= n; i++) sum += (i === 0 || i === n ? 1 : i % 2 ? 4 : 2) * (Number.isFinite(f(i * h)) ? f(i * h) : 0);
+    return (sum * h) / 3;
+  };
+  const near = (x, y, rel) => Math.abs(x - y) <= rel * Math.abs(y);
+  for (const [a, b] of [[1, 1], [2, 3], [0.5, 0.7], [4.5, 2], [7, 7]]) {
+    const B = betaIntegral(a, b);
+    assert.ok(near(B, (gamma(a) * gamma(b)) / gamma(a + b), 1e-4), `B(${a}, ${b})`); // part (a)
+    assert.ok(near(betaIntegral(a + 1, b) / B, a / (a + b), 1e-4)); // part (b)
+  }
+  for (const [a, b] of [[2, 3], [4.5, 2], [7, 7]]) { // part (c): interior mode (a - 1) / (a + b - 2)
+    let best = 0, arg = 0;
+    for (let i = 0; i <= 100000; i++) {
+      const t = 1e-6 + (1 - 2e-6) * (i / 100000), d = t ** (a - 1) * (1 - t) ** (b - 1);
+      if (d > best) { best = d; arg = t; }
+    }
+    assert.ok(Math.abs(arg - (a - 1) / (a + b - 2)) < 1e-4); // as in the community answer
+  }
+  const eps = 1e-3; // part (d)
+  assert.ok(near(gamma(2 * eps) / gamma(eps) ** 2, eps / 2, 0.01)); // as in the community answer
+  assert.ok((1 + eps) / (1 + 2 * eps) > 0.99); // posterior mean after one head
 });
 
 // 20-Learning-Probabilistic-Models/ex_10
