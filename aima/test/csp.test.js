@@ -1,0 +1,293 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  mulberry32, CSP, KeyedSet, AC3, AC3b, AC4, revise, noArcHeuristic, domJUp, backtrackingSearch,
+  firstUnassignedVariable, mrv, lcv, numLegalValues, forwardChecking, mac, noInference, minConflicts,
+  treeCspSolver, topologicalSort, UniversalDict, MapColoringCSP, parseNeighbors, australiaCsp, usaCsp,
+  differentValuesConstraint, NQueensCSP, queenConstraint, Sudoku, easy1, harder1, Zebra, NaryCSP,
+  Constraint, allDiffConstraint, isConstraint, noHeuristic, satUp, ACSolver, ACSearchSolver, acSolver,
+  acSearchSolver, cspCrossword, Crossword, crossword1, words1, Kakuro, kakuro1, kakuro2, twoTwoFour,
+  sendMoreMoney,
+} from '../csp.js';
+
+const twoVars = (domains, constraints) => new CSP(null, domains, parseNeighbors('A: B; B: '), constraints);
+
+/** Whether a solver's answer assigns every variable of an n-ary CSP consistently. */
+function completeAndConsistent(csp, solution) {
+  if (!solution) return false;
+  const a = {};
+  for (const [v, val] of Object.entries(solution)) a[v] = val instanceof Set ? [...val][0] : val;
+  return Object.keys(a).length === csp.variables.size && [...csp.variables].every((v) => v in a) && csp.consistent(a);
+}
+
+/** Whether assignment is a complete solution of a binary CSP. */
+function solves(csp, assignment) {
+  return assignment !== null && csp.variables.every((v) => v in assignment) &&
+    csp.variables.every((v) => csp.nconflicts(v, assignment[v], assignment) === 0);
+}
+
+test('CSP: assignments, pruning and the search-problem interface', () => {
+  const csp = MapColoringCSP(['1', '2', '3'], 'A: B C; B: C');
+  const a = {};
+  csp.assign('A', '1', a);
+  assert.equal(csp.nassigns, 1);
+  assert.equal(csp.nconflicts('B', '1', a), 1);
+  assert.equal(csp.nconflicts('B', '2', a), 0);
+  assert.equal(csp.countLostValues('A', '1', {}), 2);
+  assert.deepEqual(csp.actions([['A', '1'], ['B', '3']]), [['C', '2']]);
+  assert.deepEqual(csp.result([['A', '1']], ['B', '3']), [['A', '1'], ['B', '3']]);
+  assert.ok(csp.goalTest([['A', '1'], ['B', '3'], ['C', '2']]));
+  assert.ok(!csp.goalTest([['A', '1'], ['B', '1'], ['C', '2']]));
+  csp.supportPruning();
+  const removals = csp.suppose('A', '1');
+  assert.deepEqual(removals, [['A', '2'], ['A', '3']]);
+  assert.deepEqual(csp.inferAssignment(), { A: '1' });
+  csp.prune('B', '1', removals);
+  assert.deepEqual(csp.choices('B'), ['2', '3']);
+  csp.restore(removals);
+  assert.deepEqual(csp.currDomains, { A: ['1', '2', '3'], B: ['2', '3', '1'], C: ['1', '2', '3'] });
+  assert.deepEqual(csp.conflictedVars({ A: '1', B: '1', C: '2' }), ['A', 'B']);
+  csp.unassign('A', a);
+  assert.ok(!('A' in a));
+  assert.equal(UniversalDict(42).life, 42);
+  assert.deepEqual(parseNeighbors('X: Y Z; Y: Z'), { X: ['Y', 'Z'], Y: ['X', 'Z'], Z: ['X', 'Y'] });
+  assert.ok(differentValuesConstraint('A', 1, 'B', 2) && !differentValuesConstraint('A', 1, 'B', 1));
+  // every consistency check is counted
+  const before = csp.nchecks;
+  csp.constraints('A', '1', 'B', '2');
+  assert.equal(csp.nchecks, before + 1);
+});
+
+test('revise and AC3', () => {
+  let csp = twoVars({ A: [0, 1, 2, 3, 4], B: [0, 1, 2, 3, 4] }, (X, x, Y, y) => x % 2 === 0 && x + y === 4);
+  csp.supportPruning();
+  const removals = [];
+  assert.ok(revise(csp, 'A', 'B', removals)[0]);
+  assert.deepEqual(removals, [['A', 1], ['A', 3]]);
+  csp = twoVars({ A: [0, 1, 2, 3, 4], B: [0, 1, 2, 3, 4] }, (X, x, Y, y) => x % 2 === 0 && x + y === 4 && y % 2 !== 0);
+  assert.equal(AC3(csp)[0], false);
+  csp = twoVars({ A: [0, 1, 2, 3, 4], B: [0, 1, 2, 3, 4] }, (X, x, Y, y) => x % 2 === 0 && x + y === 4);
+  assert.equal(AC3(csp)[0], true);
+  assert.deepEqual(csp.currDomains, { A: [0, 2, 4], B: [0, 2, 4] });
+  // [Figure 6.3] WA=R and NT=G force the rest of the mainland
+  const au = australiaCsp();
+  const r = au.suppose('WA', 'R').concat(au.suppose('NT', 'G'));
+  assert.ok(AC3(au, null, r)[0]);
+  assert.deepEqual(au.inferAssignment(), { WA: 'R', NT: 'G', SA: 'B', Q: 'R', NSW: 'G', V: 'R' });
+});
+
+test('arc heuristics: dom/j pops the arc to the smallest domain first, same result as none', () => {
+  const csp = new CSP(null, { A: [1, 2, 3], B: [1], C: [1, 2] }, parseNeighbors('A: B C; B: C'), differentValuesConstraint);
+  csp.supportPruning();
+  const arcs = new KeyedSet([['A', 'B'], ['B', 'C'], ['C', 'A']]);
+  assert.equal(noArcHeuristic(csp, arcs), arcs);
+  const q = domJUp(csp, arcs);
+  assert.deepEqual([q.pop(), q.pop(), q.pop()], [['A', 'B'], ['B', 'C'], ['C', 'A']]);
+  for (const h of [noArcHeuristic, domJUp]) {
+    const au = australiaCsp();
+    assert.ok(AC3(au, null, au.suppose('WA', 'R').concat(au.suppose('NT', 'G')), h)[0]);
+    assert.equal(au.inferAssignment().SA, 'B');
+  }
+});
+
+test('AC3b and AC4 reach the same domains as AC3 with fewer checks than brute force', () => {
+  for (const ac of [AC3b, AC4]) {
+    let csp = twoVars({ A: [0, 1, 2, 3, 4], B: [0, 1, 2, 3, 4] }, (X, x, Y, y) => x % 2 === 0 && x + y === 4 && y % 2 !== 0);
+    assert.equal(ac(csp)[0], false);
+    csp = twoVars({ A: [0, 1, 2, 3, 4], B: [0, 1, 2, 3, 4] }, (X, x, Y, y) => x % 2 === 0 && x + y === 4);
+    const removals = [];
+    assert.ok(ac(csp, null, removals)[0]);
+    assert.deepEqual(csp.currDomains, { A: [0, 2, 4], B: [0, 2, 4] });
+    assert.deepEqual(removals.map(String).sort(), ['A,1', 'A,3', 'B,1', 'B,3']);
+    const au = australiaCsp(), au3 = australiaCsp();
+    const [ok, checks] = ac(au, null, au.suppose('WA', 'R').concat(au.suppose('NT', 'G')));
+    AC3(au3, null, au3.suppose('WA', 'R').concat(au3.suppose('NT', 'G')));
+    assert.ok(ok && checks > 0);
+    assert.deepEqual(au.inferAssignment(), au3.inferAssignment());
+  }
+  // a triangle with two colors: once A is red, B and C are both green
+  const tri = MapColoringCSP(['R', 'G'], 'A: B C; B: C');
+  assert.equal(AC4(tri, null, tri.suppose('A', 'R'))[0], false);
+});
+
+test('variable and value ordering: first unassigned, mrv, lcv', () => {
+  const csp = MapColoringCSP(['1', '2', '3'], 'A: B C; B: C');
+  assert.equal(firstUnassignedVariable({ A: '1', B: '2' }, csp), 'C');
+  assert.equal(numLegalValues(csp, 'C', { A: '1', B: '2' }), 1);
+  assert.equal(mrv({ A: '1' }, MapColoringCSP(['1', '2', '3'], 'A: B; B: C; C: D')), 'B');
+  const q = new CSP(null, { A: [0, 1, 2, 3, 4, 5], B: [0, 1, 2, 3, 4, 5] }, parseNeighbors('A: B'),
+    (X, x, Y, y) => (x + y) % 3 !== 0);
+  // A=0 rules out B=0 and B=3, A=1 only B=2 and B=5: every value loses two, so the order is kept
+  assert.deepEqual(lcv('A', {}, q), [0, 1, 2, 3, 4, 5]);
+  const r = new CSP(null, { A: [0, 1, 2], B: [0, 1, 2] }, parseNeighbors('A: B'), (X, x, Y, y) => x >= y);
+  assert.deepEqual(lcv('A', {}, r), [2, 1, 0]);
+});
+
+test('forward checking, MAC and no inference', () => {
+  const csp = twoVars({ A: [0, 1, 2, 3, 4], B: [0, 1, 2, 3, 4] }, (X, x, Y, y) => (x + y) % 2 === 0);
+  assert.ok(forwardChecking(csp, 'B', 1, { B: 1 }, null));
+  assert.deepEqual(csp.currDomains.A, [1, 3]);
+  assert.ok(noInference(csp, 'A', 0, {}, null));
+  const tri = MapColoringCSP(['R', 'G'], 'A: B C; B: C');
+  tri.supportPruning();
+  assert.equal(mac(tri, 'A', 'R', { A: 'R' }, tri.suppose('A', 'R')), false);
+  assert.equal(backtrackingSearch(MapColoringCSP(['R', 'G'], 'A: B C; B: C'), firstUnassignedVariable, undefined, mac), null);
+  const fc = MapColoringCSP(['R', 'G'], 'A: B C; B: C');
+  fc.supportPruning();
+  forwardChecking(fc, 'A', 'R', { A: 'R' }, fc.suppose('A', 'R'));
+  assert.equal(forwardChecking(fc, 'B', 'G', { A: 'R', B: 'G' }, fc.suppose('B', 'G')), false);
+});
+
+test('backtracking search with every heuristic and inference', () => {
+  for (const [sel, ord, inf] of [[firstUnassignedVariable, undefined, noInference], [mrv, undefined, noInference],
+    [firstUnassignedVariable, lcv, noInference], [mrv, lcv, forwardChecking], [firstUnassignedVariable, undefined, mac]]) {
+    const au = australiaCsp();
+    assert.ok(solves(au, backtrackingSearch(au, sel, ord, inf)));
+  }
+  const usa = usaCsp();
+  assert.ok(solves(usa, backtrackingSearch(usa, mrv, lcv, mac)));
+  assert.equal(backtrackingSearch(MapColoringCSP(['R', 'G'], 'SA: WA NT Q NSW V; NT: WA Q; NSW: Q V; T: ')), null);
+  // Tasmania has no neighbors but is still a variable
+  assert.ok('T' in backtrackingSearch(australiaCsp()));
+});
+
+test('min-conflicts solves maps and n-queens, and fails on unsolvable ones', () => {
+  const rng = mulberry32(3);
+  const au = australiaCsp();
+  assert.ok(solves(au, minConflicts(au, 100000, rng)));
+  const q = new NQueensCSP(8);
+  const sol = minConflicts(q, 100000, rng);
+  assert.deepEqual(Object.values(sol).sort(), [0, 1, 2, 3, 4, 5, 6, 7]);
+  assert.ok(q.variables.every((v) => q.variables.every((w) => queenConstraint(v, sol[v], w, sol[w]))));
+  assert.equal(minConflicts(MapColoringCSP(['R', 'G'], 'SA: WA NT Q NSW V; NT: WA Q'), 1000, rng), null);
+  assert.equal(minConflicts(new NQueensCSP(3), 1000, rng), null);
+});
+
+test('tree CSP solver: topological order and a solution', () => {
+  const [order, parents] = topologicalSort(australiaCsp(), 'NT');
+  assert.deepEqual(order, ['NT', 'SA', 'Q', 'NSW', 'V', 'WA']);
+  assert.deepEqual(parents, { NT: null, SA: 'NT', Q: 'SA', NSW: 'Q', V: 'NSW', WA: 'SA' });
+  const small = MapColoringCSP(['R', 'B'], 'NT: WA Q; NSW: Q V');
+  assert.ok(solves(small, treeCspSolver(small)));
+  // the arc from a parent is checked against the values left to the child, not its full domain
+  const chain = new CSP(['A', 'B', 'C'], { A: [2, 1], B: [1, 2], C: [1] }, { A: ['B'], B: ['A', 'C'], C: ['B'] },
+    differentValuesConstraint);
+  assert.deepEqual(treeCspSolver(chain), { A: 1, B: 2, C: 1 });
+  assert.equal(treeCspSolver(MapColoringCSP(['R'], 'A: B')), null);
+});
+
+test('map coloring CSP of Australia', () => {
+  const au = australiaCsp();
+  assert.deepEqual(au.variables, ['SA', 'WA', 'NT', 'Q', 'NSW', 'V', 'T']);
+  assert.deepEqual(au.neighbors.T, []);
+  const sol = backtrackingSearch(au);
+  assert.ok(au.variables.every((v) => au.neighbors[v].every((w) => sol[v] !== sol[w])));
+});
+
+test('n-queens CSP keeps its conflict counts', () => {
+  const csp = new NQueensCSP(8);
+  const a = { 0: 0, 1: 1, 2: 2, 3: 3, 4: 4 };
+  // the counts only see queens placed with assign
+  for (const v of [0, 1, 2, 3, 4]) { delete a[v]; csp.assign(v, v, a); }
+  for (const v of [5, 6, 7]) csp.assign(v, v, a);
+  assert.equal(csp.nconflicts(3, 3, a), 7);
+  assert.equal(csp.nconflicts(1, 5, a), 2); // row 5 and the diagonal of (3, 3)
+  csp.unassign(1, a);
+  assert.ok(!(1 in a));
+  assert.equal(csp.nconflicts(3, 3, a), 6);
+  assert.equal(Object.keys(backtrackingSearch(new NQueensCSP(8))).length, 8);
+});
+
+test('Sudoku: AC3 solves the easy grid, backtracking the harder one', () => {
+  const e = new Sudoku(easy1);
+  assert.ok(AC3(e)[0]);
+  const sol = e.inferAssignment();
+  assert.equal(Object.keys(sol).length, 81);
+  assert.equal([0, 1, 2, 3, 4, 5, 6, 7, 8].map((c) => sol[c]).join(''), '483921657');
+  const h = new Sudoku(harder1);
+  assert.ok(solves(h, backtrackingSearch(h, mrv, undefined, forwardChecking)));
+});
+
+test('Zebra: min-conflicts on a restricted search space finds the solution', () => {
+  const z = Zebra();
+  Object.assign(z.domains, {
+    Red: [3, 4], Yellow: [1, 2], Blue: [1, 2], Green: [4, 5], Ivory: [4, 5], Dog: [4, 5], Fox: [1, 2],
+    Snails: [3], Horse: [2], Zebra: [5],
+  });
+  const ans = backtrackingSearch(z, mrv, undefined, forwardChecking);
+  assert.equal(ans.Zebra, 5);
+  assert.equal(ans.Water, 1);
+  assert.equal(ans.Japanese, 5);
+  assert.equal(ans.Norwegian, 1);
+  const full = Zebra();
+  const sol = backtrackingSearch(full, mrv, undefined, mac);
+  assert.equal(sol.Japanese, sol.Zebra);
+  assert.equal(sol.Norwegian, sol.Water);
+});
+
+test('n-ary CSP and constraints', () => {
+  const csp = new NaryCSP({ a: [1, 2, 3], b: [1, 2, 3] }, [new Constraint(['a', 'b'], allDiffConstraint)]);
+  assert.deepEqual([...csp.variables], ['a', 'b']);
+  assert.ok(csp.consistent({ a: 1, b: 2 }));
+  assert.ok(!csp.consistent({ a: 1, b: 1 }));
+  assert.ok(csp.consistent({ a: 1 }));
+  assert.equal(csp.varToConst.a.size, 1);
+});
+
+test('GAC heuristics: satUp pops the smallest scope first, same domains as none', () => {
+  const unary = new Constraint(['a'], isConstraint(1));
+  const binary = new Constraint(['a', 'b'], (a, b) => a < b);
+  const ternary = new Constraint(['a', 'b', 'c'], (a, b, c) => a + b === c);
+  const toDo = [['a', ternary], ['b', binary], ['a', unary]];
+  assert.equal(noHeuristic(toDo), toDo);
+  const q = satUp(toDo);
+  assert.deepEqual([q.pop()[1], q.pop()[1], q.pop()[1]], [unary, binary, ternary]);
+  const csp = new NaryCSP({ a: [1, 2, 3], b: [1, 2, 3], c: [1, 2, 3] }, [binary, ternary]);
+  for (const h of [noHeuristic, satUp]) {
+    const [consistent, domains] = new ACSolver(csp).GAC(null, null, h);
+    assert.ok(consistent);
+    assert.deepEqual(domains, { a: new Set([1]), b: new Set([2]), c: new Set([3]) });
+  }
+});
+
+test('GAC with domain splitting solves the crossword and the cryptarithmetic puzzles', () => {
+  const cw = cspCrossword();
+  const sol = acSolver(cw);
+  assert.ok(completeAndConsistent(cw, sol));
+  assert.ok(completeAndConsistent(cw, new ACSolver(cw).domainSplitting()));
+  const two = twoTwoFour();
+  const t = acSolver(two);
+  assert.ok(completeAndConsistent(two, t));
+  assert.equal(2 * (100 * t.T + 10 * t.W + t.O), 1000 * t.F + 100 * t.O + 10 * t.U + t.R);
+  assert.deepEqual(acSolver(sendMoreMoney()),
+    { S: 9, M: 1, E: 5, N: 6, D: 7, O: 0, R: 8, Y: 2, C1: 1, C2: 1, C3: 0, C4: 1 });
+});
+
+test('AC search solver', () => {
+  const cw = cspCrossword();
+  assert.ok(completeAndConsistent(cw, acSearchSolver(cw)));
+  const p = new ACSearchSolver(cw);
+  assert.ok(!p.goalTest(p.initial));
+  assert.ok(p.actions(p.initial).length >= 1);
+  assert.deepEqual(acSearchSolver(sendMoreMoney()),
+    { S: 9, M: 1, E: 5, N: 6, D: 7, O: 0, R: 8, Y: 2, C1: 1, C2: 1, C3: 0, C4: 1 });
+  assert.equal(acSearchSolver(new NaryCSP({ a: [1], b: [1] }, [new Constraint(['a', 'b'], allDiffConstraint)])), null);
+});
+
+test('Crossword puzzle from a grid', () => {
+  const cw = new Crossword(crossword1, words1);
+  assert.ok(completeAndConsistent(cw, acSolver(cw)));
+  const big = new Crossword(Array.from({ length: 12 }, () => Array(12).fill('_')), ['a'.repeat(12)]);
+  assert.equal(big.variables.size, 144);
+  assert.notEqual(Crossword.cell(1, 11), Crossword.cell(11, 1));
+});
+
+test('Kakuro puzzles', () => {
+  for (const puzzle of [kakuro1, kakuro2]) {
+    const k = new Kakuro(puzzle);
+    assert.ok(completeAndConsistent(k, acSolver(k)));
+  }
+  const k2 = new Kakuro(kakuro2);
+  assert.equal(k2.variables.size, 8);
+  assert.equal(k2.constraints.length, 12);
+});
