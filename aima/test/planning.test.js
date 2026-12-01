@@ -68,11 +68,17 @@ test('ForwardPlan with A* and the ignore-delete-lists heuristic (Sections 11.2.1
     assert.equal(plan.length, n);
     assert.ok(reachesGoal(f, plan));
   }
-  // the relaxed cake problem is solved by eating; PutOn needs a negative literal no relaxed action adds
+  // the relaxed cake problem is solved by eating; the relaxed spare tire drops the negative
+  // precondition of PutOn, so h is the 3 actions of the real plan and stays admissible
   const cake = new ForwardPlan(haveCakeAndEatCakeToo());
   assert.equal(cake.h(cake.initial), 1);
   const tire = new ForwardPlan(spareTire());
-  assert.equal(tire.h(tire.initial), Infinity);
+  assert.equal(tire.h(tire.initial), 3);
+  assert.equal(new BackwardPlan(spareTire()).h(spareTire().goals), 3);
+  // h is 0 on a goal state, Infinity only when even the relaxed goal is unreachable
+  assert.equal(tire.h(['At(Spare, Axle)', 'At(Flat, Ground)', 'Tire(Flat)', 'Tire(Spare)']), 0);
+  assert.equal(new ForwardPlan(new PlanningProblem('Have(Cake)', 'Eaten(Pie)', [
+    new Action('Eat(Cake)', 'Have(Cake)', 'Eaten(Cake) & ~Have(Cake)')])).h(['Have(Cake)']), Infinity);
 });
 
 test('BackwardPlan with A* (Section 11.2.2)', () => {
@@ -119,6 +125,11 @@ test('CSPlan (Section 11.2.3)', () => {
     assert.ok(reachesGoal(f, plan), String(plan));
   }
   assert.equal(CSPlan(spareTire(), 2), null);
+  // plan length 0 admits only the empty plan, a solution iff the goal holds initially
+  const solved = () => new PlanningProblem('Have(Cake)', 'Have(Cake)', haveCakeAndEatCakeToo().actions);
+  assert.deepEqual(CSPlan(solved(), 3), []);
+  assert.deepEqual(CSPlan(solved(), 0), []);
+  assert.equal(CSPlan(spareTire(), 0), null);
 });
 
 test('dpllSatisfiable and satPlan on a small transition graph', () => {
@@ -129,6 +140,13 @@ test('dpllSatisfiable and satPlan on a small transition graph', () => {
     ['C', new Map([['Left', 'B'], ['Right', 'C']])]]);
   assert.equal(satPlan('A', t, (s) => s === 'C', 1), null);
   assert.deepEqual(satPlan('A', t, (s) => s === 'C', 2), ['Right', 'Right']);
+  // t = 0 is tried: the empty plan, distinct from failure, when init is a goal
+  assert.deepEqual(satPlan('A', t, (s) => s === 'A', 0), []);
+  assert.deepEqual(satPlan('A', t, (s) => s === 'A', 2), []);
+  assert.equal(satPlan('A', t, (s) => s === 'B', 0), null);
+  assert.equal(satPlan('A', t, () => false, 3), null);
+  // with several goal states the nearest one is reached
+  assert.deepEqual(satPlan('A', t, (s) => s !== 'A', 2), ['Right']);
 });
 
 test('SATPlan (Section 11.2.3)', () => {
@@ -137,6 +155,11 @@ test('SATPlan (Section 11.2.3)', () => {
     assert.equal(plan.length, n);
     assert.ok(reachesGoal(f, plan), String(plan));
   }
+  assert.equal(SATPlan(spareTire(), 2), null);
+  const solved = () => new PlanningProblem('Have(Cake)', 'Have(Cake)', haveCakeAndEatCakeToo().actions);
+  assert.deepEqual(SATPlan(solved(), 0), []);
+  assert.deepEqual(SATPlan(solved(), 2), []);
+  assert.equal(SATPlan(spareTire(), 0), null);
 });
 
 test('PartialOrderPlanner selects the most constrained open precondition', () => {

@@ -115,8 +115,12 @@ export class Action {
 
   toString() { return literal(this.name, this.args); }
 
-  /** The action without its delete list (the negative literals of the effect). */
-  relaxed() { return new Action(this.toString(), this.precond, this.effect.filter((e) => e === null || !isNegative(e))); }
+  /** The action without its delete list (the negative literals of the effect) and without
+   * the negative literals of its precondition, which no relaxed action could ever add. */
+  relaxed() {
+    const positive = (l) => l === null || !isNegative(l);
+    return new Action(this.toString(), this.precond.filter(positive), this.effect.filter(positive));
+  }
 
   /** A literal with the parameters of the schema replaced by args. */
   substitute(l, args) {
@@ -331,9 +335,13 @@ function astarSearch(problem) {
   return null;
 }
 
-/** The length of the relaxed plan (no delete lists) found by Graphplan, or Infinity. */
+/** The length of the relaxed plan found by Graphplan, or Infinity when even the relaxed
+ * problem has no solution: the relaxation drops the delete lists and, as Section 11.3.1
+ * assumes positive preconditions and goals, the negative literals of preconditions and
+ * goals, so that h stays admissible and finite whenever the goal is reachable. */
 function ignoreDeleteListsHeuristic(initial, goals, actions) {
-  const solution = new GraphPlan(new PlanningProblem(initial, goals, actions.map((a) => a.relaxed()))).execute();
+  const positive = conjuncts(goals).filter((g) => g !== null && !isNegative(g));
+  const solution = new GraphPlan(new PlanningProblem(initial, positive, actions.map((a) => a.relaxed()))).execute();
   return solution ? linearize(solution).length : Infinity;
 }
 
@@ -673,10 +681,13 @@ function solveCSP(domains, constraints) {
 }
 
 /**
- * Planning as a CSP [Section 11.2.3]: for horizons up to solutionLength, one
- * action variable per step and one Boolean variable per fluent and step.
+ * Planning as a CSP [Section 11.2.3]: for plan lengths 0 to solutionLength, as
+ * SATPLAN does, one action variable per step and one Boolean variable per fluent
+ * and step; the empty plan when the goal holds initially, null if no plan is found.
  */
 export function CSPlan(planningProblem, solutionLength) {
+  // plan length 0: the empty plan, if the goal already holds
+  if (goalTest(planningProblem.goals, planningProblem.initial)) return [];
   const expanded = planningProblem.expandActions(), fluents = planningProblem.expandFluents();
   const positive = (l) => (isNegative(l) ? l.slice(3) : l), value = (l) => !isNegative(l);
   const valuesOf = (lits) => { const m = new Map(); for (const l of lits) if (l !== null) m.set(positive(l), value(l)); return m; };
@@ -772,7 +783,8 @@ export function dpllSatisfiable(nVars, clauses) {
 
 /**
  * SATPLAN [Figure 7.22] on an explicit transition graph: transitions maps a
- * state to a Map action -> next state; returns the actions or null.
+ * state to a Map action -> next state; for t = 0 to tMax it returns the actions of
+ * the first plan of length t (the empty plan when init is a goal), or null.
  */
 export function satPlan(init, transitions, isGoal, tMax) {
   const states = [...transitions.keys()];
@@ -780,9 +792,10 @@ export function satPlan(init, transitions, isGoal, tMax) {
     let n = 0;
     const S = new Map(), A = [], clauses = [];
     for (const s of states) for (let k = 0; k <= t; k++) S.set(`${s}@${k}`, ++n);
-    const goal = states.find(isGoal);
-    if (goal === undefined) return null;
-    clauses.push([S.get(`${init}@0`)], [S.get(`${goal}@${t}`)]);
+    // the goal is reached at step t in any of the goal states
+    const goals = states.filter(isGoal);
+    if (!goals.length) return null;
+    clauses.push([S.get(`${init}@0`)], goals.map((g) => S.get(`${g}@${t}`)));
     for (const s of states) {
       for (const [action, s1] of transitions.get(s)) {
         for (let k = 0; k < t; k++) {
