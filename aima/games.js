@@ -36,18 +36,21 @@ export function minmaxDecision(state, game) {
     for (const a of game.actions(s)) v = Math.min(v, maxValue(game.result(s, a)));
     return v;
   };
-  return argmax(game.actions(state), (a) => minValue(game.result(state, a)));
+  const actions = game.actions(state);
+  return actions.length ? argmax(actions, (a) => minValue(game.result(state, a))) : null;
 }
 
 /** [Section 5.5] Expectiminimax: the best move in a stochastic game, averaging over the chance nodes. */
 export function expectMinmax(state, game) {
   const player = game.toMove(state);
   const maxValue = (s) => {
+    if (game.terminalTest(s)) return game.utility(s, player);
     let v = -Infinity;
     for (const a of game.actions(s)) v = Math.max(v, chanceNode(s, a));
     return v;
   };
   const minValue = (s) => {
+    if (game.terminalTest(s)) return game.utility(s, player);
     let v = Infinity;
     for (const a of game.actions(s)) v = Math.min(v, chanceNode(s, a));
     return v;
@@ -180,6 +183,7 @@ export function monteCarloTreeSearch(state, game, N = 1000, rng = Math.random) {
     if (n.parent) backprop(n.parent, -utility);
   };
   const root = new MCTNode(null, state);
+  if (game.terminalTest(state)) return null;
   for (let i = 0; i < N; i++) {
     const child = expand(select(root));
     backprop(child, simulate(child.state));

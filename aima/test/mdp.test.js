@@ -113,3 +113,33 @@ test('pomdpLookahead gathers information when the state is unknown', () => {
   assert.equal(pomdpLookahead(tiger(), [0.1, 0.9], 1), '1');
   assert.equal(pomdpLookahead(tiger(), [0.5, 0.5], 2), '2');
 });
+
+test('edge cases: zero rewards, terminal-only and one-state MDPs, k = 0, impossible observations, depth 0', () => {
+  // a square of reward 0 is a state, not an obstacle
+  const flat = new GridMDP([[0, 0, +1], [0, null, -1]], [[2, 1], [2, 0]]);
+  assert.equal(flat.states.size, 5);
+  assert.deepEqual(flat.T('0,0', flat.actions('0,0')[1])[0], [0.8, '0,1']);
+  assert.equal(bestPolicy(flat, valueIteration(flat, 1e-6)).get('1,1').join(','), '1,0');
+  // an explicit MDP whose terminal state has no transitions: its null action stays put with probability 0
+  const t = { a: { go: [[1, 'b']], stay: [[1, 'a']] } };
+  const mdp = new MDP('a', ['go', 'stay'], ['b'], t, { a: -1, b: 10 });
+  assert.deepEqual(mdp.T('b', null), [[0, 'b']]);
+  const U = valueIteration(mdp, 1e-9);
+  assert.equal(U.get('b'), 10);
+  assert.ok(Math.abs(U.get('a') - (-1 + 0.9 * 10)) < 1e-9);
+  assert.equal(policyIteration(mdp, () => 0.99).get('a'), 'go');
+  // a single terminal state is worth its reward
+  const one = new MDP('s', ['x'], ['s'], {}, { s: 3 }, ['s']);
+  assert.equal(valueIteration(one).get('s'), 3);
+  assert.equal(bestPolicy(one, valueIteration(one)).get('s'), null);
+  assert.throws(() => new MDP('s', ['x'], ['s'], {}, { s: 3 }, ['s'], 0));
+  assert.throws(() => new MDP('s', ['x'], ['s'], {}, { s: 3 }, ['s'], 1.5));
+  // no sweep leaves the utilities as they were
+  const U0 = new Map([...env1.states].map((s) => [s, 0]));
+  assert.deepEqual(policyEvaluation(bestPolicy(env1, valueIteration(env1)), U0, env1, 0), U0);
+  // an observation of probability zero leaves the predicted belief
+  const certain = tiger(undefined, [[[0.5, 0.5], [0.5, 0.5]], [[0.5, 0.5], [0.5, 0.5]], [[1, 0], [1, 0]]]);
+  assert.deepEqual(updateBelief(certain, [0.5, 0.5], '2', 1), [0.5, 0.5]);
+  // a lookahead of depth 0 is the greedy choice of depth 1
+  assert.equal(pomdpLookahead(tiger(), [0.9, 0.1], 0), pomdpLookahead(tiger(), [0.9, 0.1], 1));
+});

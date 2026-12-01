@@ -122,3 +122,30 @@ test('monteCarloTreeSearch finds the winning and the blocking moves', () => {
   const mcts = (g, st) => monteCarloTreeSearch(st, g, 1000, rng);
   assert.ok(ttt.playGame(mcts, (g, st) => randomPlayer(g, st, rng)) >= 0);
 });
+
+test('edge cases: terminal states, ties, depth 0, sure chances and one-square boards', () => {
+  // no move is returned from a state that already ends the game
+  const won = genState('O', [[1, 1], [2, 2], [3, 3]], [[1, 2], [1, 3]]);
+  won.utility = 1;
+  for (const choose of [minmaxDecision, alphaBetaSearch, alphaBetaCutoffSearch, expectMinmax]) {
+    assert.equal(choose('B1', f52), null);
+  }
+  assert.equal(monteCarloTreeSearch(won, ttt, 10, mulberry32(1)), null);
+  assert.equal(iterativeDeepeningAlphaBetaSearch('A', f52, 1, 0), null);
+  // on ties the first move is kept
+  class Flat extends Fig52Game { utility() { return 0; } }
+  assert.equal(minmaxDecision('A', new Flat()), 'a1');
+  assert.equal(alphaBetaSearch('A', new Flat()), 'a1');
+  // chances of probability 1 and 0 make the coin game deterministic
+  assert.equal(expectMinmax(new CoinGame(1).initial, new CoinGame(1)), 'risky');
+  assert.equal(expectMinmax(new CoinGame(0).initial, new CoinGame(0)), 'safe');
+  // a chance event that ends the game is scored, not searched
+  class EndOnTails extends CoinGame {
+    outcome(s, c) { return c === 'T' ? { toMove: 'MAX', utility: 0, board: 'over' } : super.outcome(s, c); }
+  }
+  assert.equal(expectMinmax(new EndOnTails(0.5).initial, new EndOnTails(0.5)), 'risky');
+  // one square, one in a row: the first mark wins and it is the only legal move
+  const tiny = new TicTacToe(1, 1, 1);
+  assert.deepEqual(randomPlayer(tiny, tiny.initial, mulberry32(2)), [1, 1]);
+  assert.equal(tiny.playGame((g, s) => randomPlayer(g, s), (g, s) => randomPlayer(g, s)), 1);
+});

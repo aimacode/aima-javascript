@@ -157,7 +157,7 @@ export function isInCore(players, v, payoff) {
 // 18.4 Making collective decisions
 
 function maxKey(scores) {
-  let best, bestScore = -Infinity;
+  let best = null, bestScore = -Infinity;
   for (const [k, s] of scores) if (s > bestScore) { best = k; bestScore = s; }
   return best;
 }
@@ -180,7 +180,7 @@ export function bordaWinner(preferences) {
 
 /** The Condorcet winner [Section 18.4], who beats every other candidate pairwise, or null. */
 export function condorcetWinner(preferences) {
-  const candidates = preferences[0];
+  const candidates = preferences[0] || [];
   const beats = (a, b) =>
     preferences.filter((ballot) => ballot.indexOf(a) < ballot.indexOf(b)).length > preferences.length / 2;
   return candidates.find((a) => candidates.every((b) => a === b || beats(a, b))) ?? null;
@@ -189,7 +189,7 @@ export function condorcetWinner(preferences) {
 /** Sealed-bid second-price auction [Section 18.4]: bids is a Map bidder -> bid; returns [winner, price]. */
 export function vickreyAuction(bids) {
   const ranked = [...bids.values()].sort((a, b) => b - a);
-  return [maxKey(bids), ranked.length > 1 ? ranked[1] : ranked[0]];
+  return [maxKey(bids), ranked.length > 1 ? ranked[1] : ranked.length ? ranked[0] : null];
 }
 
 /**
