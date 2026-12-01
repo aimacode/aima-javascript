@@ -4,7 +4,7 @@ import {
   mulberry32, stateKey, Problem, Node, Graph, UndirectedGraph, GraphProblem, romaniaMap, EightPuzzle,
   PourProblem, TravelingSalesman, distance, breadthFirstTreeSearch, breadthFirstGraphSearch,
   depthFirstGraphSearch, depthLimitedSearch, iterativeDeepeningSearch, bidirectionalBreadthFirstSearch,
-  uniformCostSearch, bestFirstGraphSearch, greedyBestFirstGraphSearch, astarSearch, recursiveBestFirstSearch,
+  NQueensProblem, uniformCostSearch, bestFirstGraphSearch, greedyBestFirstGraphSearch, astarSearch, recursiveBestFirstSearch,
 } from '../search.js';
 import { PriorityQueue } from '../utils.js';
 
@@ -68,6 +68,28 @@ function reachableFromGoal() {
   return seen;
 }
 
+/** The states reachable from the initial state of the problem, as stateKey strings. */
+function reachableStates(problem) {
+  const seen = new Set([stateKey(problem.initial)]), frontier = [problem.initial];
+  while (frontier.length) {
+    const s = frontier.pop();
+    for (const a of problem.actions(s)) {
+      const t = problem.result(s, a);
+      if (!seen.has(stateKey(t))) { seen.add(stateKey(t)); frontier.push(t); }
+    }
+  }
+  return seen;
+}
+
+/** Run fn on a copy of the problem that counts the states it generates (calls to result). */
+function generated(problem, fn) {
+  let count = 0;
+  const counted = Object.create(problem);
+  counted.result = (state, action) => { count++; return problem.result(state, action); };
+  fn(counted);
+  return count;
+}
+
 // 3-Solving-Problems-By-Searching/ex_2
 test('ch03_ex2: the sequence-rewriting puzzle', () => {
   // the equalities used left to right (and AB = BC both ways), so a sequence never grows
@@ -89,6 +111,26 @@ test('ch03_ex2: the sequence-rewriting puzzle', () => {
   }
   // the space reachable from ABABAECCEC is finite and does not contain E
   assert.equal(breadthFirstGraphSearch(new Rewriting('ABABAECCEC', 'E')), null);
+  // as in the community answer: with the equalities used left to right only, 58 strings are reachable
+  class LeftToRight extends Rewriting {
+    actions(s) { return super.actions(s).filter(([, from]) => from !== 'BC'); }
+  }
+  assert.equal(reachableStates(new LeftToRight('ABABAECCEC', 'E')).size, 58);
+  // painting a row of 3 floor squares, where a painted square cannot be entered again: from an end the
+  // squares are painted along a Hamiltonian path (2|F| - 1 = 5 actions), from the middle there is none
+  // and the optimal solution takes 6 actions, as in the community answer; a disconnected floor has no solution
+  class Painting extends Problem {
+    constructor(initial, floor) { super(initial); this.floor = floor; }
+    actions([p, painted]) {
+      return [...(painted.includes(p) ? [] : ['Paint']), ...[p - 1, p + 1].filter((q) => this.floor.includes(q) && !painted.includes(q))];
+    }
+    result([p, painted], a) { return a === 'Paint' ? [p, [...painted, p].sort()] : [a, painted]; }
+    goalTest([, painted]) { return painted.length === this.floor.length; }
+  }
+  const steps = (p) => breadthFirstGraphSearch(p)?.depth ?? null;
+  assert.equal(steps(new Painting([0, []], [0, 1, 2])), 5);
+  assert.equal(steps(new Painting([1, []], [0, 1, 2])), 6);
+  assert.equal(steps(new Painting([0, []], [0, 2])), null);
 });
 
 // 3-Solving-Problems-By-Searching/ex_3
@@ -154,6 +196,9 @@ test('ch03_ex4: uniformly colored sub-squares have two solutions', () => {
   }
   assert.equal(states, 2 ** 10 - 1);
   assert.deepEqual(solutions.sort(), ['BRBRBRBRB', 'RBRBRBRBR']);
+  // the two checkerboards, with 5 and 4 red sub-squares (45 and 36 recolorings of the all-blue grid),
+  // as in the community answer
+  assert.deepEqual(solutions.map((x) => 9 * [...x].filter((c) => c === 'R').length).sort((a, b) => a - b), [36, 45]);
   assert.equal(breadthFirstTreeSearch(p).depth, 9);
 });
 
@@ -181,6 +226,23 @@ test('ch03_ex5: two friends meeting on the Romania map', () => {
   const over = [['Arad', 'Oradea'], ['Arad', 'Zerind'], ['Pitesti', 'Bucharest'], ['Sibiu', 'Rimnicu'], ['Urziceni', 'Hirsova']]
     .filter(([i, j]) => 2 * D(i, j) > uniformCostSearch(new Meeting([i, j])).pathCost);
   assert.ok(over.length > 0);
+  // a chain A-B-C-D and a triangle D-E-F, friends in D and A: they meet after 3 turns, and only if
+  // some friend visits a city twice, as in the community answer
+  const roads = { A: 'B', B: 'AC', C: 'BD', D: 'CEF', E: 'DF', F: 'DE' };
+  class ChainTriangle extends Problem {
+    actions([i, j, seenI, seenJ]) {
+      const acts = [];
+      for (const a of roads[i]) for (const b of roads[j]) if (this.goal === null || (!seenI.includes(a) && !seenJ.includes(b))) acts.push([a, b]);
+      return acts;
+    }
+    result([, , seenI, seenJ], [a, b]) {
+      const add = (seen, c) => [...new Set([...seen, c])].sort().join('');
+      return [a, b, add(seenI, a), add(seenJ, b)];
+    }
+    goalTest([i, j]) { return i === j; }
+  }
+  assert.equal(breadthFirstGraphSearch(new ChainTriangle(['D', 'A', 'D', 'A'])).depth, 3);
+  assert.equal(breadthFirstGraphSearch(new ChainTriangle(['D', 'A', 'D', 'A'], 'no revisits')), null);
 });
 
 // 3-Solving-Problems-By-Searching/ex_6
@@ -195,10 +257,37 @@ test('ch03_ex6: inversion parity is reachability from the goal', () => {
   }
 });
 
+// 3-Solving-Problems-By-Searching/ex_7
+test('ch03_ex7: the incremental 8- and 10-queens state spaces and the bound on n!', () => {
+  const countStates = (p) => {
+    let count = 0;
+    for (const stack = [p.initial]; stack.length; count++) {
+      const s = stack.pop();
+      for (const row of p.actions(s)) stack.push(p.result(s, row));
+    }
+    return count;
+  };
+  let factorial = 1;
+  const factorials = [1];
+  for (let n = 1; n <= 40; n++) factorials.push(factorial *= n);
+  const lowerBound = (n) => Array.from({ length: Math.floor((n + 2) / 3) }, (_, i) => n - 3 * i).reduce((a, b) => a * b, 1);
+  assert.equal(countStates(new NQueensProblem(8)), 2057); // as in the community answer
+  assert.equal(countStates(new NQueensProblem(10)), 35539); // as in the community answer
+  assert.equal(Math.round(factorials[8] ** (1 / 3)), 34); // as in the community answer
+  assert.equal(Math.round(factorials[10] ** (1 / 3)), 154); // as in the community answer
+  for (let n = 1; n < 40; n++) assert.ok(lowerBound(n) ** 3 >= factorials[n], String(n));
+  assert.equal((factorials[28] ** (1 / 3)).toExponential(1), '6.7e+9'); // as in the community answer
+  assert.equal((factorials[30] ** (1 / 3)).toExponential(1), '6.4e+10'); // as in the community answer
+  assert.equal((factorials[32] ** (1 / 3)).toExponential(1), '6.4e+11'); // as in the community answer
+});
+
 // 3-Solving-Problems-By-Searching/ex_8
 test('ch03_ex8: three jugs measure one gallon, four colors color a map', () => {
   const node = breadthFirstGraphSearch(new PourProblem([0, 0, 0], [1], [12, 8, 3]));
   assert.ok(node.state.includes(1));
+  // at most 13 * 9 * 4 = 468 states and a 3-action solution, as in the community answer
+  assert.ok(reachableStates(new PourProblem([0, 0, 0], [1], [12, 8, 3])).size <= 468);
+  assert.deepEqual(node.pathStates(), [[0, 0, 0], [12, 0, 0], [4, 8, 0], [1, 8, 3]]);
   // the four-color formulation: assign the regions in order, a color unused by colored neighbors
   const map = { WA: ['NT', 'SA'], NT: ['WA', 'SA', 'Q'], SA: ['WA', 'NT', 'Q', 'NSW', 'V'], Q: ['NT', 'SA', 'NSW'],
     NSW: ['Q', 'SA', 'V'], V: ['SA', 'NSW'], T: [] };
@@ -264,6 +353,13 @@ test('ch03_ex11: missionaries and cannibals in 11 crossings', () => {
   assert.equal(bfs.depth, 11);
   assert.ok(bfs.pathStates().every(safe));
   assert.equal(uniformCostSearch(p).pathCost, 11);
+  // as in the community answer: 20 safe states, 16 reachable, and this optimal path
+  let safeStates = 0;
+  for (let m = 0; m <= 3; m++) for (let c = 0; c <= 3; c++) safeStates += 2 * safe([m, c]);
+  assert.equal(safeStates, 20);
+  assert.equal(reachableStates(p).size, 16);
+  assert.deepEqual(bfs.pathStates(), [[3, 3, 1], [3, 1, 0], [3, 2, 1], [3, 0, 0], [3, 1, 1], [1, 1, 0],
+    [2, 2, 1], [0, 2, 0], [0, 3, 1], [0, 1, 0], [1, 1, 1], [0, 0, 0]]);
 });
 
 // 3-Solving-Problems-By-Searching/ex_17
@@ -304,6 +400,27 @@ test('ch03_ex18: the 2k, 2k+1 state space with goal 11', () => {
   assert.deepEqual(bidirectionalBreadthFirstSearch(both).pathStates(), path);
 });
 
+// 3-Solving-Problems-By-Searching/ex_19
+test('ch03_ex19: the pieces of the wooden railway and the bound on the state space', () => {
+  // the number of pieces, pegs and holes of each kind
+  const pieces = { straight: [12, 1, 1], curved: [16, 1, 1], fork1: [2, 2, 1], fork2: [2, 1, 2] };
+  const pegs = Object.values(pieces).reduce((s, [n, p]) => s + n * p, 0);
+  const holes = Object.values(pieces).reduce((s, [n, , h]) => s + n * h, 0);
+  assert.deepEqual([pegs, holes], [34, 34]); // as in the community answer
+  assert.deepEqual([pegs - 2, holes - 1], [32, 33]); // as in the community answer
+  assert.deepEqual([pegs - 1, holes - 2], [33, 32]); // as in the community answer
+  const openConnectors = 2 + pieces.fork1[0] + pieces.fork2[0];
+  assert.equal(openConnectors, 6); // as in the community answer
+  const fact = (n) => (n <= 1n ? 1n : n * fact(n - 1n));
+  let bound = 1n;
+  for (let k = 1n; k < 32n; k++) bound *= BigInt(openConnectors) * 4n * (32n - k);
+  assert.equal(bound, 24n ** 31n * fact(31n));
+  assert.equal(Number(bound).toExponential(0), '5e+76'); // as in the community answer
+  const identical = fact(12n) * fact(16n) * 2n * 2n;
+  assert.equal(Number(identical).toExponential(0), '4e+22'); // as in the community answer
+  assert.equal((Number(bound) / Number(identical)).toExponential(0), '1e+54'); // as in the community answer
+});
+
 // 3-Solving-Problems-By-Searching/ex_20
 test('ch03_ex20: iterative deepening with in-place RESULT and undo', () => {
   const p = new EightPuzzle(goal8);
@@ -330,7 +447,9 @@ test('ch03_ex20: iterative deepening with in-place RESULT and undo', () => {
 /** [Exercise 3.21] Iterative lengthening: depth-first search bounded by path cost, the
  * bound raised to the lowest cost that exceeded it. */
 function iterativeLengthening(problem) {
+  iterativeLengthening.iterations = 0;
   for (let bound = 0; ;) {
+    iterativeLengthening.iterations++;
     let next = Infinity;
     const dfs = (node) => {
       if (node.pathCost > bound) { next = Math.min(next, node.pathCost); return null; }
@@ -353,6 +472,21 @@ test('ch03_ex21: iterative lengthening is optimal like uniform-cost search', () 
   const cities = new Map([['a', [0, 0]], ['b', [4, 0]], ['c', [4, 3]], ['d', [1, 5]], ['e', [2, 2]]]);
   const tsp = () => new TravelingSalesman(cities, ['a']);
   assert.ok(Math.abs(iterativeLengthening(tsp()).pathCost - uniformCostSearch(tsp()).pathCost) < 1e-9);
+  // as in the community answer: d + 1 iterations with unit costs, and about one iteration per node with
+  // real-valued costs; the two puzzles (6 random moves from the goal) and the 5 cities are those of the answer
+  const found = [[1, 2, 3, 4, 5, 6, 0, 7, 8], [4, 1, 3, 7, 2, 5, 0, 8, 6]].map((s) => {
+    const [, il] = expansions(() => iterativeLengthening(new EightPuzzle(s)));
+    return [iterativeLengthening.iterations, il, expansions(() => uniformCostSearch(new EightPuzzle(s)))[1]];
+  });
+  assert.deepEqual(found, [[3, 12, 6], [7, 367, 56]]);
+  const answerCities = new Map([[0, [0.16494947983319797, 0.6897669242175674]], [1, [0.6349999404047206, 0.4791004720574512]],
+    [2, [0.21601434789390284, 0.7926333582002464]], [3, [0.8078543019534277, 0.5124562396375931]],
+    [4, [0.5050841534700117, 0.2360563634962105]]]);
+  const answerTsp = () => new TravelingSalesman(answerCities, [0]);
+  assert.equal(uniformCostSearch(answerTsp()).pathCost.toFixed(3), '1.788');
+  assert.equal(expansions(() => iterativeLengthening(answerTsp()))[1], 1197);
+  assert.equal(iterativeLengthening.iterations, 49);
+  assert.equal(expansions(() => uniformCostSearch(answerTsp()))[1], 48);
 });
 
 // 3-Solving-Problems-By-Searching/ex_22
@@ -373,31 +507,35 @@ test('ch03_ex22: on a chain iterative deepening expands quadratically many nodes
 
 // 3-Solving-Problems-By-Searching/ex_24
 test('ch03_ex24: the 3x3 vacuum world with dirt in the top row', () => {
-  // state [x, y, dirt], dirt a sorted list of 'x,y'; y = 0 is the top row
-  const moves = { Left: [-1, 0], Right: [1, 0], Up: [0, -1], Down: [0, 1] };
+  // state [[row, column], dirt], dirt a sorted list of 'row,column'; row 0 is the top row
+  const moves = { Up: [-1, 0], Down: [1, 0], Left: [0, -1], Right: [0, 1] };
   class Vacuum3 extends Problem {
-    actions([x, y, dirt]) {
-      const acts = Object.keys(moves).filter((m) => {
-        const [nx, ny] = [x + moves[m][0], y + moves[m][1]];
-        return nx >= 0 && nx < 3 && ny >= 0 && ny < 3;
-      });
-      return dirt.includes(`${x},${y}`) ? ['Suck', ...acts] : acts;
+    actions([[r, c], dirt]) {
+      const acts = Object.keys(moves).filter((m) => [r + moves[m][0], c + moves[m][1]].every((x) => x >= 0 && x < 3));
+      return dirt.includes(`${r},${c}`) ? ['Suck', ...acts] : acts;
     }
-    result([x, y, dirt], a) {
-      if (a === 'Suck') return [x, y, dirt.filter((d) => d !== `${x},${y}`)];
-      return [x + moves[a][0], y + moves[a][1], dirt];
+    result([[r, c], dirt], a) {
+      if (a === 'Suck') return [[r, c], dirt.filter((d) => d !== `${r},${c}`)];
+      return [[r + moves[a][0], c + moves[a][1]], dirt];
     }
-    goalTest(s) { return s[2].length === 0; }
-    h(node) { return node.state[2].length; }
+    goalTest(s) { return s[1].length === 0; }
+    // one Suck per dirty square plus the distance to the farthest one
+    h(node) {
+      const [[r, c], dirt] = node.state;
+      return dirt.length + Math.max(0, ...dirt.map((d) => { const [x, y] = d.split(',').map(Number); return Math.abs(r - x) + Math.abs(c - y); }));
+    }
   }
-  const p = new Vacuum3([1, 1, ['0,0', '1,0', '2,0']]);
+  const p = new Vacuum3([[1, 1], ['0,0', '0,1', '0,2']]);
   const ucs = uniformCostSearch(p), astar = astarSearch(p);
   assert.equal(ucs.pathCost, astar.pathCost);
   assert.equal(ucs.pathCost, 7);
   // executing the plan leaves every square clean
   let s = p.initial;
   for (const a of astar.solution()) { assert.ok(p.actions(s).includes(a)); s = p.result(s, a); }
-  assert.deepEqual(s[2], []);
+  assert.deepEqual(s[1], []);
+  // as in the community answer: the plan, and the nodes generated by each search
+  assert.deepEqual(astar.solution(), ['Up', 'Suck', 'Left', 'Suck', 'Right', 'Right', 'Suck']);
+  assert.deepEqual([astarSearch, breadthFirstGraphSearch, uniformCostSearch].map((search) => generated(p, (q) => search(q))), [64, 114, 145]);
 });
 
 // 3-Solving-Problems-By-Searching/ex_26
@@ -406,6 +544,25 @@ test('ch03_ex26: RBFS and A* agree on random 8-puzzles', () => {
     const h = (n) => manhattan(n.state);
     assert.equal(recursiveBestFirstSearch(new EightPuzzle(s), h).pathCost, astarSearch(new EightPuzzle(s), h).pathCost);
   }
+  // as in the community answer: (optimal cost, A* expansions, RBFS expansions) on the puzzles of the
+  // answer (14 random moves from the goal), and A* and RBFS on its 5 cities
+  const h = (n) => manhattan(n.state);
+  const table = [[1, 2, 3, 4, 8, 5, 0, 7, 6], [7, 4, 3, 8, 1, 5, 0, 2, 6], [1, 3, 5, 4, 2, 6, 7, 8, 0], [1, 3, 0, 4, 2, 8, 7, 6, 5]]
+    .map((s) => {
+      const [astar, a] = expansions(() => astarSearch(new EightPuzzle(s), h));
+      return [astar.pathCost, a, expansions(() => recursiveBestFirstSearch(new EightPuzzle(s), h))[1]];
+    });
+  assert.deepEqual(table, [[4, 4, 4], [12, 20, 12], [6, 7, 6], [8, 13, 8]]);
+  const cities = new Map([[0, [0.7472912662232836, 0.20275263234590968]], [1, [0.20515865409715361, 0.6007571260930179]],
+    [2, [0.056757287143710644, 0.7763286005792798]], [3, [0.7644111475143869, 0.04173628039785637]],
+    [4, [0.6833949433521145, 0.5027374637992491]]]);
+  const tsp = () => new TravelingSalesman(cities, [0]);
+  assert.ok(Math.abs(recursiveBestFirstSearch(tsp()).pathCost - astarSearch(tsp()).pathCost) < 1e-9);
+  assert.equal(astarSearch(tsp()).pathCost.toFixed(3), '2.173');
+  // the community answer counts 136 RBFS expansions: the f of a tour equals that of the reverse tour,
+  // and these ties are broken by the rounding of the distances, which here differs from numpy's
+  assert.equal(expansions(() => recursiveBestFirstSearch(tsp()))[1], 132);
+  assert.equal(expansions(() => astarSearch(tsp()))[1], 42);
 });
 
 // 3-Solving-Problems-By-Searching/ex_27
@@ -417,6 +574,9 @@ test('ch03_ex27: A* from Lugoj to Bucharest', () => {
   assert.deepEqual(node.pathStates(), ['Lugoj', 'Mehadia', 'Drobeta', 'Craiova', 'Pitesti', 'Bucharest']);
   const f = expanded.map((n) => n.pathCost + p.h(n));
   for (let i = 1; i < f.length; i++) assert.ok(f[i] >= f[i - 1]);
+  // as in the community answer: the order of expansion, and the cost
+  assert.deepEqual(expanded.map((n) => n.state), ['Lugoj', 'Mehadia', 'Drobeta', 'Craiova', 'Timisoara', 'Pitesti']);
+  assert.equal(node.pathCost, 504);
 });
 
 // 3-Solving-Problems-By-Searching/ex_29
@@ -430,6 +590,15 @@ test('ch03_ex29: an admissible inconsistent heuristic misleads A* graph search',
   assert.ok(hv.A > g.get('A', 'C') + hv.C);
   assert.equal(optimal, 5);
   assert.ok(astarSearch(p(), (n) => hv[n.state]).pathCost > optimal);
+  // the graph of the community answer, as in the community answer
+  const g2 = new Graph({ S: { A: 1, B: 1 }, A: { C: 1 }, B: { C: 3 }, C: { G: 10 }, G: {} });
+  const h2 = { S: 0, A: 11, B: 0, C: 0, G: 0 };
+  for (const s of Object.keys(h2)) assert.ok(h2[s] <= uniformCostSearch(new GraphProblem(s, 'G', g2)).pathCost);
+  assert.ok(h2.A > g2.get('A', 'C') + h2.C);
+  const a2 = astarSearch(new GraphProblem('S', 'G', g2), (n) => h2[n.state]);
+  assert.equal(uniformCostSearch(new GraphProblem('S', 'G', g2)).pathCost, 12);
+  assert.equal(a2.pathCost, 14);
+  assert.deepEqual(a2.pathStates(), ['S', 'B', 'C', 'G']);
 });
 
 // 3-Solving-Problems-By-Searching/ex_31
@@ -523,6 +692,16 @@ test('ch03_ex33: n vehicles, A* with the max of single-vehicle distances', () =>
   const states = [...cost.keys()].map((k) => JSON.parse(k));
   assert.ok(states.every((s) => hMax(p)({ state: s }) <= cost.get(stateKey(s))));
   assert.ok(states.some((s) => Math.max(...manhattan(p, s)) > cost.get(stateKey(s))));
+  // as in the community answer (with x and y from 0): with vehicle 2 on its goal, vehicle 1 hops over it
+  // while vehicle 3 moves up, so the true cost 1 is below max h_i = 2
+  const state = [[0, 2], [1, 2], [0, 1]];
+  assert.ok(p.actions(state).some((a) => stateKey(a) === stateKey(p.goal)));
+  assert.deepEqual(manhattan(p, state), [2, 0, 1]);
+  // over the 504 states, max h_i overestimates in 126 of them (130 if two vehicles may swap squares,
+  // which this formulation forbids) and min h_i never does
+  assert.equal(states.length, 504);
+  assert.equal(states.filter((s) => Math.max(...manhattan(p, s)) > cost.get(stateKey(s))).length, 126);
+  assert.ok(states.every((s) => Math.min(...manhattan(p, s)) <= cost.get(stateKey(s))));
 });
 
 // 3-Solving-Problems-By-Searching/ex_34
@@ -552,6 +731,12 @@ test('ch03_ex34: two knights, A* with the max of single-knight distances', () =>
     const h = (node) => Math.max(single(node.state[0], goal[0]), single(node.state[1], goal[1]));
     assert.equal(astarSearch(p, h).pathCost, breadthFirstGraphSearch(new Knights(start, goal)).depth);
   }
+  // as in the community answer: both instances take 4 actions, and the sum of the single-knight
+  // costs overestimates
+  for (const [start, goal] of [[[[0, 0], [1, 0]], [[4, 4], [3, 4]]], [[[0, 0], [4, 4]], [[4, 4], [0, 0]]]]) {
+    assert.equal(breadthFirstGraphSearch(new Knights(start, goal)).depth, 4);
+  }
+  assert.equal(single([0, 0], [4, 4]) + single([1, 0], [3, 4]), 6);
 });
 
 // 3-Solving-Problems-By-Searching/ex_35
@@ -581,6 +766,23 @@ test('ch03_ex35: greedy best-first between Iasi and Fagaras', () => {
     const p = new GraphProblem(a, b, romaniaMap);
     assert.equal(greedyBestFirstGraphSearch(p, (n) => p.h(n)).pathCost, ucs(a, b));
   }
+  // as in the community answer: graph search still finds the optimal 530
+  const iasi = new GraphProblem('Iasi', 'Fagaras', romaniaMap);
+  assert.equal(greedyBestFirstGraphSearch(iasi, (n) => iasi.h(n)).pathCost, 530);
+  assert.equal(ucs('Iasi', 'Fagaras'), 530);
+  // and between Arad and Bucharest greedy search is misled in both directions
+  const greedy = (a, b) => { const q = new GraphProblem(a, b, romaniaMap); return greedyBestFirstGraphSearch(q, (n) => q.h(n)).pathCost; };
+  for (const [a, b] of [['Arad', 'Bucharest'], ['Bucharest', 'Arad']]) {
+    assert.equal(greedy(a, b), 450);
+    assert.equal(ucs(a, b), 418);
+  }
+  const cities = Object.keys(romaniaMap.locations).sort();
+  let misled = 0;
+  for (let i = 0; i < cities.length; i++) for (let j = i + 1; j < cities.length; j++) {
+    const [a, b] = [cities[i], cities[j]];
+    misled += greedy(a, b) > ucs(a, b) && greedy(b, a) > ucs(b, a);
+  }
+  assert.equal(misled, 41);
 });
 
 // 3-Solving-Problems-By-Searching/ex_36
@@ -594,6 +796,11 @@ test('ch03_ex36: A* with twice the Manhattan distance', () => {
     if (doubled > optimal) worse++;
   }
   assert.ok(worse > 0);
+  // twice the Manhattan distance misleads A* on this instance, as in the community answer
+  const s = [4, 3, 0, 5, 2, 8, 7, 6, 1];
+  assert.equal(manhattan(s), 12);
+  assert.equal(astarSearch(new EightPuzzle(s), (n) => manhattan(n.state)).pathCost, 16);
+  assert.equal(astarSearch(new EightPuzzle(s), (n) => 2 * manhattan(n.state)).pathCost, 18);
 });
 
 // 3-Solving-Problems-By-Searching/ex_37
@@ -685,6 +892,9 @@ test('ch03_ex39: Gaschnig lies between misplaced tiles and the true cost', () =>
     const cost = astarSearch(new EightPuzzle(s), (n) => manhattan(n.state)).pathCost;
     assert.ok(misplaced(s) <= gaschnig(s) && gaschnig(s) <= cost, s.join(''));
   }
+  // as in the community answer
+  const s = [1, 5, 6, 4, 2, 3, 7, 0, 8];
+  assert.deepEqual([misplaced(s), manhattan(s), gaschnig(s), astarSearch(new EightPuzzle(s), (n) => manhattan(n.state)).pathCost], [5, 5, 7, 13]);
 });
 
 // 3-Solving-Problems-By-Searching/ex_40
@@ -702,4 +912,38 @@ test('ch03_ex40: 8-puzzle heuristics are optimal and better informed ones expand
   }
   assert.ok(total.linearConflict <= total.manhattan && total.manhattan <= total.misplaced);
   assert.ok(total.gaschnig <= total.misplaced);
+  // with the goal of Nilsson's sequence score (blank in the center), 181440 states are reachable and the
+  // farthest are 30 moves away, as in the community answer
+  const center = [1, 2, 3, 8, 0, 4, 7, 6, 5], p = new EightPuzzle(center);
+  const depth = new Map([[center.join(''), 0]]), queue = [center];
+  for (let h = 0; h < queue.length; h++) {
+    const s = queue[h];
+    for (const a of p.actions(s)) {
+      const t = p.result(s, a);
+      if (!depth.has(t.join(''))) { depth.set(t.join(''), depth.get(s.join('')) + 1); queue.push(t); }
+    }
+  }
+  assert.equal(depth.size, 181440);
+  assert.equal(Math.max(...depth.values()), 30);
+});
+
+// 3-Solving-Problems-By-Searching/ex_30
+test('ch03_ex30: A* with an error of 1 expands the whole binary tree above the goals', () => {
+  // as in the community answer: a binary tree of depth d with steps of cost 2 and every leaf a goal;
+  // with h = h* - 1 off the goals, A* expands all the 2^d - 1 nodes above them
+  class BinaryTree extends Problem {
+    constructor(d) { super([]); this.d = d; }
+    actions(s) { return s.length < this.d ? [0, 1] : []; }
+    result(s, a) { return [...s, a]; }
+    goalTest(s) { return s.length === this.d; }
+    pathCost(c) { return c + 2; }
+  }
+  for (let d = 1; d < 8; d++) {
+    // h* - 1 off the goals, 0 on them; the error 1 is within log2 h*
+    const h = (node) => Math.max(2 * (d - node.state.length) - 1, 0);
+    for (let k = 0; k < d; k++) assert.ok(Math.log2(2 * (d - k)) >= 1);
+    const [goal, count] = expansions(() => astarSearch(new BinaryTree(d), h));
+    assert.equal(goal.pathCost, 2 * d);
+    assert.equal(count, 2 ** d - 1);
+  }
 });
