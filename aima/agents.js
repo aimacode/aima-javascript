@@ -60,25 +60,29 @@ export function TableDrivenAgentProgram(table) {
   };
 }
 
-/** [Section 2.4.2] An agent program that picks an action at random, ignoring percepts. */
+/** [Section 2.4.2] An agent program that picks an action at random, ignoring percepts
+ * (null, i.e., no action, when the list of actions is empty). */
 export function RandomAgentProgram(actions) {
-  return (percept) => choice(actions);
+  return (percept) => (actions.length ? choice(actions) : null);
 }
 
-/** [Figure 2.10] An agent program that acts on the rule matching the current percept. */
+/** [Figure 2.10] An agent program that acts on the rule matching the current percept;
+ * the figure assumes that some rule matches, and when none does the program returns
+ * null (no action), as TableDrivenAgentProgram does on a missing entry. */
 export function SimpleReflexAgentProgram(rules, interpretInput) {
   return function program(percept) {
     const state = interpretInput(percept);
-    return ruleMatch(state, rules).action;
+    return ruleMatch(state, rules)?.action ?? null;
   };
 }
 
 /** [Figure 2.12] An agent program that keeps a model of the world, updated by
- * updateState(state, lastAction, percept, model), and acts on the matching rule. */
+ * updateState(state, lastAction, percept, model), and acts on the matching rule (null,
+ * i.e., no action, when no rule matches). */
 export function ModelBasedReflexAgentProgram(rules, updateState, model) {
   const program = function (percept) {
     program.state = updateState(program.state, program.action, percept, model);
-    program.action = ruleMatch(program.state, rules).action;
+    program.action = ruleMatch(program.state, rules)?.action ?? null;
     return program.action;
   };
   program.state = program.action = null;

@@ -187,8 +187,25 @@ test('agents edge cases: empty table, clean world, no steps, no agents', () => {
   assert.equal(TableDrivenAgentProgram(new Map())([locA, 'Dirty']), null);
   // no matching rule: ruleMatch gives null and the reflex program has no action to take
   assert.equal(ruleMatch('x', []), null);
-  assert.throws(() => SimpleReflexAgentProgram([], (p) => p)('x'), TypeError);
+  assert.equal(SimpleReflexAgentProgram([], (p) => p)('x'), null);
+  const onlyDirty = [{ matches: (s) => s.status === 'Dirty', action: 'Suck' }];
+  assert.equal(SimpleReflexAgentProgram(onlyDirty, ([, status]) => ({ status }))([locA, 'Clean']), null);
+  // the model-based program takes no action and passes null as the last action
+  const seen = [];
+  const update = (state, action, percept) => { seen.push(action); return { status: percept[1] }; };
+  const model = ModelBasedReflexAgentProgram(onlyDirty, update, {});
+  assert.equal(model([locA, 'Clean']), null);
+  assert.equal(model([locA, 'Dirty']), 'Suck');
+  assert.equal(model([locA, 'Clean']), null);
+  assert.deepEqual(seen, [null, null, 'Suck']);
   assert.equal(RandomAgentProgram(['NoOp'])(null), 'NoOp');
+  assert.equal(RandomAgentProgram([])(null), null);
+  // the table of Figure 2.3 has no row for these sequences, so the agent takes no action
+  const table = TableDrivenVacuumAgent().program;
+  assert.equal(table([locA, 'Clean']), 'Right');
+  assert.equal(table([locB, 'Clean']), null);
+  const unknown = TableDrivenVacuumAgent().program;
+  assert.equal(unknown(['C', 'Dirty']), null);
   const clean = (agent) => {
     const env = new TrivialVacuumEnvironment();
     env.status = { ...allClean };
@@ -199,9 +216,15 @@ test('agents edge cases: empty table, clean world, no steps, no agents', () => {
   const reflex = clean(ReflexVacuumAgent());
   reflex.run(4);
   assert.equal(reflex.agents[0].performance, -4);
-  const model = clean(ModelBasedVacuumAgent());
-  model.run(4);
-  assert.equal(model.agents[0].performance, -1);
+  const modelBased = clean(ModelBasedVacuumAgent());
+  modelBased.run(4);
+  assert.equal(modelBased.agents[0].performance, -1);
+  // the table-driven agent moves once, then finds no row and stays where it is
+  const tableDriven = clean(TableDrivenVacuumAgent());
+  tableDriven.run(4);
+  assert.equal(tableDriven.agents[0].performance, -1);
+  assert.deepEqual(tableDriven.agents[0].location, locB);
+  assert.deepEqual(tableDriven.status, allClean);
   // zero steps change nothing, an environment without agents is done
   const idle = dirtyWorld(ReflexVacuumAgent());
   idle.run(0);
