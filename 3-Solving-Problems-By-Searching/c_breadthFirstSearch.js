@@ -7,7 +7,11 @@ $(document).ready(function() {
     var options = new DefaultOptions();
     options.nodes.next.fill = 'hsla(126, 100%, 69%, 1)';
 
+    // The frontier drawn last, so that a step forward can be animated
+    var previous = null;
+
     var drawState = function(n) {
+      var step = n;
       var graph = new DefaultGraph();
       var graphProblem = new GraphProblem(graph.nodes, graph.edges, 'A', 'A');
       var graphAgent = new GraphAgent(graphProblem);
@@ -53,6 +57,10 @@ $(document).ready(function() {
 
       graphDrawAgent.iterate();
       queueDrawAgent.iterate();
+      if (previous != null && step == previous.n + 1) {
+        queueDrawAgent.animateFrom(previous.frontier, previous.next, [-40, 0]);
+      }
+      previous = { n: step, frontier: graphProblem.frontier.slice(), next: graphProblem.nextToExpand };
     }
 
     let ac = new AnimationController({

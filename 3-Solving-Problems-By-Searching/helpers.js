@@ -446,6 +446,21 @@ function QueueDrawAgent(selector, h, w, problem, options) {
     }
     this.two.update();
   }
+  // Animates the queue from the frontier `before`, whose next node was
+  // `beforeNext`, to the current one; the removed node moves by `exit`.
+  this.animateFrom = function(before, beforeNext, exit) {
+    var radius = this.nodeRadius;
+    var two = this.two;
+    var problem = this.problem;
+    animateList(this.canvas, two, this.nodeDict, before, problem.frontier,
+      (i) => ({ x: i * (radius + 20) + 40, y: 20 }),
+      function(key, x, y) {
+        var circle = two.makeCircle(x, y, radius);
+        circle.fill = key == beforeNext ? options.nodes.next.fill : options.nodes.frontier.fill;
+        return two.makeGroup(circle, two.makeText(problem.nodes[key].text, x, y));
+      },
+      { enter: [40, 0], exit: exit });
+  }
   this.iterate();
 };
 
@@ -480,4 +495,66 @@ var dlsDrawAgent = function(selector) {
 // It is used by bi-directional and a-star algorithms
 function euclideanDistance(point1, point2) {
   return Math.sqrt(Math.pow(point1[0] - point2[0], 2) + Math.pow(point1[1] - point2[1], 2));
+}
+
+// Animates a list of nodes drawn with two.js from its previous content to the
+// current one, in the two phases of an expansion: first the new nodes slide in
+// (enter gives the offset they come from), then the removed node leaves
+// (exit gives the offset it moves by while fading out) and the other nodes slide
+// to their places. groups maps each node of `after` to its group, already drawn
+// at its final place; position(i) is the place of the i-th node of the list and
+// makeGhost(nodeKey, x, y) draws a removed node at (x, y). With enterLast the new
+// nodes come in during the second phase (a node arriving from another list).
+// owner is any object that outlives the redraws: a new animation on it stops the
+// running one.
+function animateList(owner, two, groups, before, after, position, makeGhost, options) {
+  var enter = options.enter || [40, 0];
+  var exit = options.exit || [0, 40];
+  var duration = options.duration || 400;
+  if (owner.listAnimation) cancelAnimationFrame(owner.listAnimation);
+  var added = after.filter((key) => before.indexOf(key) < 0);
+  var removed = before.filter((key) => after.indexOf(key) < 0);
+  // The list after the first phase: the old nodes, then the new ones
+  var middle = options.enterLast ? before.slice() : before.concat(added);
+  var moves = [];
+  after.forEach(function(key, i) {
+    var end = position(i);
+    var inMiddle = middle.indexOf(key);
+    var mid = inMiddle < 0 ? position(i) : position(inMiddle);
+    var isNew = added.indexOf(key) >= 0;
+    var start = isNew ? { x: mid.x + enter[0], y: mid.y + enter[1] } : mid;
+    moves.push({ group: groups[key], start: start, mid: mid, end: end, isNew: isNew });
+  });
+  var ghosts = removed.map(function(key) {
+    var p = position(before.indexOf(key));
+    return { group: makeGhost(key, p.x, p.y), from: p };
+  });
+  var ease = (t) => t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
+  var lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+  var place = function(move, p, opacity) {
+    move.group.translation.set(p.x - move.end.x, p.y - move.end.y);
+    move.group.opacity = opacity;
+  };
+  var t0 = null;
+  var frame = function(now) {
+    if (t0 === null) t0 = now;
+    var t = Math.min((now - t0) / (2 * duration), 1);
+    var t1 = ease(Math.min(t * 2, 1)), t2 = ease(Math.max(t * 2 - 1, 0));
+    moves.forEach(function(move) {
+      if (move.isNew && options.enterLast) {
+        place(move, lerp(move.start, move.end, t2), t2);
+      } else if (move.isNew) {
+        place(move, t < 0.5 ? lerp(move.start, move.mid, t1) : lerp(move.mid, move.end, t2), t1);
+      } else {
+        place(move, t < 0.5 ? move.mid : lerp(move.mid, move.end, t2), 1);
+      }
+    });
+    ghosts.forEach(function(ghost) {
+      ghost.group.translation.set(exit[0] * t2, exit[1] * t2);
+      ghost.group.opacity = 1 - t2;
+    });
+    two.update();
+    owner.listAnimation = t < 1 ? requestAnimationFrame(frame) : null;
+  };
+  owner.listAnimation = requestAnimationFrame(frame);
 }
