@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   mulberry32, CSP, AC3, AC3b, AC4, backtrackingSearch, mrv, lcv, forwardChecking, mac, minConflicts,
   treeCspSolver, MapColoringCSP, parseNeighbors, australiaCsp, differentValuesConstraint, Sudoku, easy1,
-  Zebra, NaryCSP, Constraint, acSolver, cspCrossword, Crossword, crossword1, words1, twoTwoFour,
+  Zebra, NaryCSP, Constraint, acSolver, cspCrossword, Crossword, crossword1, words1, twoTwoFour, revise,
 } from '../csp.js';
 
 /** Whether assignment is a complete solution of a binary CSP. */
@@ -106,7 +106,8 @@ function knightsCsp(n, k) {
 
 // 6-Constraint-Satisfaction-Problems/ex_2
 test('ch06_ex2: k knights fit exactly up to the brute-force bound', () => {
-  for (const n of [3, 4]) {
+  const bounds = [];
+  for (const n of [2, 3, 4]) {
     const [, attacks] = knightsCsp(n, 1);
     let best = 0;
     for (let mask = 0; mask < 1 << (n * n); mask++) {
@@ -119,7 +120,10 @@ test('ch06_ex2: k knights fit exactly up to the brute-force bound', () => {
     const placed = Object.values(sol);
     assert.ok(placed.every((a) => placed.every((b) => !attacks(a, b))));
     assert.equal(backtrackingSearch(knightsCsp(n, best + 1)[0], undefined, undefined, forwardChecking), null);
+    bounds.push(best);
   }
+  // ceil(n^2 / 2) for n >= 3, and all 4 squares for n = 2, as in the community answer
+  assert.deepEqual(bounds, [4, 5, 8]);
 });
 
 // 6-Constraint-Satisfaction-Problems/ex_3
@@ -213,6 +217,16 @@ test('ch06_ex5: TWO + TWO = FOUR by backtracking with forward checking, MRV and 
   const { T, W, O, F, U, R } = sol;
   assert.equal(2 * (100 * T + 10 * W + O), 1000 * F + 100 * O + 10 * U + R);
   assert.ok(T > 0 && F > 0);
+  // the puzzle has 7 solutions, among them 734 + 734 = 1468, as in the community answer
+  const solutions = [];
+  for (let two = 100; two < 1000; two++) {
+    const [t, w, o] = [...String(two)].map(Number), four = String(2 * two);
+    if (four.length !== 4) continue;
+    const [f, o2, u, r] = [...four].map(Number);
+    if (o2 === o && new Set([t, w, o, f, u, r]).size === 6) solutions.push(two);
+  }
+  assert.deepEqual(solutions, [734, 765, 836, 846, 867, 928, 938]);
+  assert.ok(solutions.includes(100 * T + 10 * W + O));
 });
 
 // 6-Constraint-Satisfaction-Problems/ex_6
@@ -230,6 +244,9 @@ test('ch06_ex6: binarising A + B = C keeps the solutions of the n-ary CSP', () =
 test('ch06_ex7: the zebra puzzle has one solution', () => {
   const sol = backtrackingSearch(Zebra(), mrv, undefined, mac);
   assert.ok(solves(Zebra(), sol));
+  // the Japanese owns the zebra and the Norwegian drinks water, as in the community answer
+  assert.ok(sol.Zebra === sol.Japanese && sol.Japanese === 5);
+  assert.ok(sol.Water === sol.Norwegian && sol.Norwegian === 1 && sol.Blue === 2);
   // any other solution differs in some variable, so it would be found with that value removed
   for (const v of Zebra().variables) {
     const z = Zebra();
@@ -323,16 +340,30 @@ test('ch06_ex10: on random planar maps every solver 4-colours and the complete o
   }
 });
 
+/** The domains of Australia after the assignment and the revisions in the order of the
+ * community answer of exercises 6.11 and 6.12. */
+function reviseInOrder(assignment) {
+  const au = australiaCsp();
+  for (const [v, x] of Object.entries(assignment)) au.suppose(v, x);
+  for (const [xi, xj] of [['SA', 'WA'], ['SA', 'V'], ['NT', 'WA'], ['NT', 'SA'], ['NSW', 'V'], ['NSW', 'SA'],
+    ['Q', 'SA'], ['Q', 'NT'], ['Q', 'NSW']]) revise(au, xi, xj, []);
+  return Object.fromEntries(au.variables.map((v) => [v, au.currDomains[v].join('')]));
+}
+
 // 6-Constraint-Satisfaction-Problems/ex_11
 test('ch06_ex11: AC-3 detects that WA = green, V = red cannot be completed', () => {
   const au = australiaCsp();
   assert.equal(AC3(au, null, au.suppose('WA', 'G').concat(au.suppose('V', 'R')))[0], false);
+  // as in the community answer: the revisions in the order of the answer empty Q
+  assert.deepEqual(reviseInOrder({ WA: 'G', V: 'R' }), { SA: 'B', WA: 'G', NT: 'R', Q: '', NSW: 'G', V: 'R', T: 'RGB' });
 });
 
 // 6-Constraint-Satisfaction-Problems/ex_12
 test('ch06_ex12: AC-3 detects that WA = red, V = blue cannot be completed', () => {
   const au = australiaCsp();
   assert.equal(AC3(au, null, au.suppose('WA', 'R').concat(au.suppose('V', 'B')))[0], false);
+  // as in the community answer: the revisions in the order of the answer empty Q
+  assert.deepEqual(reviseInOrder({ WA: 'R', V: 'B' }), { SA: 'G', WA: 'R', NT: 'B', Q: '', NSW: 'R', V: 'B', T: 'RGB' });
 });
 
 /** A seeded random binary CSP with symmetric constraints. */
@@ -355,14 +386,18 @@ test('ch06_ex14: AC-4 prunes the same domains as AC-3 and AC-3b', () => {
   const rng = mulberry32(14);
   const norm = (csp) => JSON.stringify(csp.variables.map((v) => [...csp.currDomains[v]].sort()));
   let wipeouts = 0;
+  const checks = [0, 0, 0];
   for (let i = 0; i < 40; i++) {
     const make = randomBinaryCsp(rng);
-    const results = [AC3, AC3b, AC4].map((ac) => { const c = make(); const [ok] = ac(c); return [ok, ok ? norm(c) : null]; });
+    const results = [AC3, AC3b, AC4].map((ac, k) => { const c = make(); const [ok, n] = ac(c); checks[k] += n; return [ok, ok ? norm(c) : null]; });
     assert.deepEqual(results[1], results[0]);
     assert.deepEqual(results[2], results[0]);
     if (!results[0][0]) wipeouts++;
   }
   assert.ok(wipeouts > 0 && wipeouts < 40, String(wipeouts));
+  // the community answer counts 2616, 1467 and 7026 consistency checks on 30 CSPs drawn with Python's
+  // generator: AC-3b needs the fewest and AC-4 the most, as here
+  assert.ok(checks[1] < checks[0] && checks[0] < checks[2], String(checks));
 });
 
 // 6-Constraint-Satisfaction-Problems/ex_15
@@ -382,6 +417,11 @@ test('ch06_ex15: the tree solver needs the arc consistency from the leaves up', 
     return a;
   };
   assert.equal(naive(chain()), null);
+  // the chain of the community answer, as in the community answer
+  const answerChain = () => new CSP(['A', 'B', 'C'], { A: [2, 1], B: [1, 2], C: [1] },
+    { A: ['B'], B: ['A', 'C'], C: ['B'] }, differentValuesConstraint);
+  assert.equal(naive(answerChain()), null);
+  assert.deepEqual(treeCspSolver(answerChain()), { A: 1, B: 2, C: 1 });
 });
 
 // 6-Constraint-Satisfaction-Problems/ex_16
@@ -391,6 +431,8 @@ test('ch06_ex16: min-conflicts on the easy Sudoku keeps the given cells', () => 
   if (sol !== null) assert.ok(solves(s, sol));
   const current = sol || s.current;
   for (let c = 0; c < 81; c++) if (easy1[c] !== '.') assert.equal(current[c], easy1[c]);
+  // 32 given squares, as in the community answer (whose runs depend on Python's generator)
+  assert.equal([...easy1].filter((c) => c !== '.').length, 32);
 });
 
 /** Whether the graph restricted to the vertices not in removed has no cycle (union-find). */
@@ -441,6 +483,9 @@ test('ch06_ex19: a minimal cycle cutset leaves a forest, and fixing it the tree 
   // cutset conditioning on Australia: fix SA, the rest is a forest solved by the tree solver
   const nb = parseNeighbors(graphs[0]);
   assert.deepEqual(cycleCutset(nb), ['SA']);
+  // as in the community answer: Australia, the complete graph on 5 vertices, two disjoint triangles
+  assert.deepEqual([graphs[0], 'A: B C D E; B: C D E; C: D E; D: E', 'A: B C; B: C; D: E F; E: F']
+    .map((g) => cycleCutset(parseNeighbors(g)).length), [1, 3, 2]);
   const rest = {};
   for (const v of Object.keys(nb)) if (v !== 'SA') rest[v] = nb[v].filter((w) => w !== 'SA');
   const domains = {};
@@ -482,4 +527,12 @@ test('ch06_ex20: domino tiling with the squares as variables', () => {
   assert.ok(isForest(row.neighbors));
   assert.ok(solves(row, treeCspSolver(row)));
   assert.ok(!isForest(tiling(board(2, 3)).neighbors));
+  // as in the community answer: 8 tilings of the 2x5 board, the only tiling of the row of 6 squares,
+  // and none of the T of 4 squares
+  assert.equal(allSolutions(tiling(board(2, 5))).length, 8);
+  assert.deepEqual(allSolutions(tiling(board(1, 6))), [treeCspSolver(tiling(board(1, 6)))]);
+  assert.deepEqual(treeCspSolver(tiling(board(1, 6))), Object.fromEntries([0, 1, 2, 3, 4, 5].map((c) => [`0,${c}`, `0,${c ^ 1}`])));
+  assert.deepEqual(allSolutions(tiling([[0, 0], [0, 1], [0, 2], [1, 1]])), []);
+  // a 2x4 board without two opposite corners has 2 squares of one color and 4 of the other
+  assert.equal(backtrackingSearch(tiling(board(2, 4, [[0, 0], [1, 3]])), undefined, undefined, forwardChecking), null);
 });
