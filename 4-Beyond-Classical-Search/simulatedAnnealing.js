@@ -6,16 +6,21 @@ class SimulatedAnnealing {
     this.k = k;
   }
 
-  anneal(temperature) {
-    let nextState = this.getRandomState();
+  // Probability of accepting a move from the current state to nextState: 1 uphill,
+  // exp(diff / (k T)) downhill, 0 when the temperature is 0.
+  acceptanceProbability(nextState, temperature) {
     let diff = this.states[nextState] - this.states[this.current];
     if (diff > 0) {
+      return 1;
+    }
+    let t = this.k * temperature;
+    return (t > 0) ? Math.exp(diff / t) : 0;
+  }
+
+  anneal(temperature) {
+    let nextState = this.getRandomState();
+    if (Math.random() < this.acceptanceProbability(nextState, temperature)) {
       this.current = nextState;
-    } else {
-      let p = Math.exp((diff) / parseInt(this.k * temperature));
-      if (Math.random() < p) {
-        this.current = nextState;
-      }
     }
     return {
       state: this.current,

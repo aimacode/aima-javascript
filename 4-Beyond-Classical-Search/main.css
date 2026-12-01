@@ -88,3 +88,21 @@
 .localization .sidePanel1 {
   margin-top: 15%;
 }
+.neighbor {
+  background-color: hsl(45, 90%, 60%);
+}
+.best {
+  background-color: hsl(20, 90%, 50%);
+}
+.hill-neighbor {
+  fill: hsl(45, 90%, 60%);
+}
+.hill-best {
+  fill: hsl(20, 90%, 50%);
+}
+.ridge-climber {
+  fill: hsl(303, 100%, 50%);
+}
+.small-hill {
+  margin-top: 30px;
+}
