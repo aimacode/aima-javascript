@@ -309,7 +309,7 @@ export class QLearningAgent {
 
 /**
  * [Section 22.3.3] SARSA: as Q-learning, but the update bootstraps on the Q-value of the
- * action a' that the exploration policy actually takes in s' (on-policy).
+ * action a' that the exploration policy takes in s' (on-policy).
  */
 export class SARSALearningAgent extends QLearningAgent {
   program([s1, r1]) {
