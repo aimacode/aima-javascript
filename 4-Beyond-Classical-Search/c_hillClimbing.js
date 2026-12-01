@@ -121,7 +121,7 @@ class HillClimberDiagram {
 }
 
 class HillWorld {
-  constructor(selector, h, w) {
+  constructor(selector, h, w, states) {
     this.h = h;
     this.w = w;
     this.svg = d3.select(selector).html("")
@@ -129,7 +129,7 @@ class HillWorld {
       .attr('height', this.h)
       .attr('width', this.w);
 
-    this.hill = new Hill();
+    this.hill = new Hill(states);
     this.hillClimber = new HillClimber(this.hill);
     this.hillDiagram = new HillDiagram(this.hill, this.svg, this.h, this.w);
     this.hillClimberDiagram = new HillClimberDiagram(this.hill, this.svg, this.h, this.w, this.hillDiagram, this.hillClimber);
@@ -315,3 +315,233 @@ $(document).ready(function() {
   init();
   $('#hillSearchRestart').click(init);
 })
+
+
+//Third diagram (where hill climbing gets stuck: local maximum, shoulder, ridge)
+$(document).ready(function() {
+  const H = 220;
+  const W = 300;
+
+  //A fixed one-dimensional landscape; hill climbing starts from start or from the
+  //clicked state.
+  class HillTrapDiagram extends HillWorld {
+    constructor(selector, states, start) {
+      super(selector, H, W, states);
+      this.svg.style('overflow', 'visible');
+      this.hillDiagram.svgRects
+        .style('opacity', 1)
+        .classed('hill-maxima', d => d.maxima);
+      this.svg.on('mousedown', () => {
+        let state = Math.floor(this.hillDiagram.xScale.invert(d3.mouse(this.svg.node())[0]));
+        if (state >= 0 && state < this.hill.getStates().length) {
+          this.climbFrom(state);
+        }
+      });
+      this.climbFrom(start);
+    }
+
+    climbFrom(state) {
+      clearInterval(this.intervalFunction);
+      this.hillClimber.changeState(state);
+      this.hillClimberDiagram.move(state);
+      let climber = this.hillClimber.climb();
+      this.intervalFunction = setInterval(() => {
+        let next = climber.next();
+        this.hillClimber.changeState(next.value);
+        this.hillClimberDiagram.move(next.value);
+        if (next.done) {
+          clearInterval(this.intervalFunction);
+        }
+      }, 300);
+    }
+  }
+
+  //A two-dimensional landscape whose ridge runs along the diagonal and rises
+  //towards the top right corner; the neighbors of a cell are the 4 adjacent cells.
+  class RidgeDiagram {
+    constructor(selector, start) {
+      this.n = 12;
+      this.size = 18;
+      let side = this.n * this.size;
+      this.svg = d3.select(selector).html('')
+        .append('svg')
+        .attr('height', H)
+        .attr('width', W);
+      this.grid = this.svg.append('g')
+        .attr('transform', `translate(${(W - side) / 2},${(H - side) / 2})`);
+      this.cells = [];
+      for (let x = 0; x < this.n; x++) {
+        for (let y = 0; y < this.n; y++) {
+          this.cells.push({ x: x, y: y });
+        }
+      }
+      let values = this.cells.map(c => this.value(c));
+      let color = d3.scaleLinear()
+        .domain([d3.min(values), d3.max(values)])
+        .range(['hsl(217, 30%, 95%)', 'hsl(217, 30%, 45%)']);
+      this.grid.selectAll('.cell')
+        .data(this.cells)
+        .enter()
+        .append('rect')
+        .attr('x', c => c.x * this.size)
+        .attr('y', c => (this.n - 1 - c.y) * this.size)
+        .attr('width', this.size)
+        .attr('height', this.size)
+        .style('stroke', 'white')
+        .attr('class', c => (c.x == this.n - 1 && c.y == this.n - 1) ? 'hill-maxima' : null)
+        .style('fill', c => (c.x == this.n - 1 && c.y == this.n - 1) ? null : color(this.value(c)))
+        .on('mousedown', c => this.climbFrom(c));
+      this.path = this.grid.append('g');
+      this.climbFrom(start);
+    }
+
+    value(c) {
+      return c.x + c.y - 3 * Math.abs(c.x - c.y);
+    }
+
+    neighbors(c) {
+      return [[1, 0], [-1, 0], [0, 1], [0, -1]]
+        .map(([dx, dy]) => ({ x: c.x + dx, y: c.y + dy }))
+        .filter(d => d.x >= 0 && d.x < this.n && d.y >= 0 && d.y < this.n);
+    }
+
+    climbFrom(start) {
+      clearInterval(this.intervalFunction);
+      this.path.html('');
+      let climber = steepestAscent(start, c => this.neighbors(c), c => this.value(c));
+      this.intervalFunction = setInterval(() => {
+        let next = climber.next();
+        if (next.done) {
+          clearInterval(this.intervalFunction);
+          return;
+        }
+        let c = next.value;
+        this.path.selectAll('circle').style('opacity', 0.5);
+        this.path.append('circle')
+          .attr('cx', (c.x + 0.5) * this.size)
+          .attr('cy', (this.n - 0.5 - c.y) * this.size)
+          .attr('r', this.size / 3)
+          .attr('class', 'ridge-climber');
+      }, 300);
+    }
+  }
+
+  let localMaximum = [];
+  let shoulder = [];
+  for (let i = 0; i < 40; i++) {
+    localMaximum.push(5 + 45 * Math.exp(-Math.pow((i - 10) / 5, 2)) + 90 * Math.exp(-Math.pow((i - 30) / 5, 2)));
+    let s = (i < 12) ? 10 + 3 * i : (i < 26) ? 46 : (i < 34) ? 46 + 6 * (i - 25) : 94 - 8 * (i - 33);
+    shoulder.push(s);
+  }
+  new HillTrapDiagram('#localMaximumCanvas', localMaximum, 2);
+  new HillTrapDiagram('#shoulderCanvas', shoulder, 2);
+  new RidgeDiagram('#ridgeCanvas', { x: 8, y: 1 });
+});
+
+//Fourth diagram (variants of hill climbing)
+$(document).ready(function() {
+  const RADIUS = 3;
+  const TRIES = 20;
+  const RESTARTS = 5;
+
+  class HCVariantsDiagram extends HillWorld {
+    constructor(selector, h, w) {
+      super(selector, h, w);
+      this.variant = 'steepest';
+      this.hillDiagram.svgRects
+        .style('opacity', 1)
+        .classed('hill-maxima', d => d.maxima);
+      this.info = this.svg.append('text')
+        .attr('x', this.w - 420)
+        .attr('y', 30);
+      this.svg.on('mousedown', () => {
+        let state = Math.floor(this.hillDiagram.xScale.invert(d3.mouse(this.svg.node())[0]));
+        if (state >= 0 && state < this.hill.getStates().length) {
+          this.climbFrom(state);
+        }
+      });
+      this.start = this.hillClimber.getCurrentState();
+    }
+
+    setVariant(variant) {
+      this.variant = variant;
+      this.climbFrom(this.start);
+    }
+
+    climbFrom(start) {
+      this.stop();
+      this.start = start;
+      this.steps = 0;
+      this.best = start;
+      let variants = new HillClimbingVariants(this.hill, RADIUS);
+      this.variants = variants;
+      this.climber = {
+        steepest: () => variants.steepest(start),
+        stochastic: () => variants.stochastic(start),
+        firstChoice: () => variants.firstChoice(start, TRIES),
+        randomRestart: () => variants.randomRestart(start, RESTARTS)
+      }[this.variant]();
+      this.restart = 0;
+      this.step();
+      this.intervalFunction = setInterval(() => {
+        if (!this.step()) {
+          this.stop();
+        }
+      }, 400);
+    }
+
+    step() {
+      let next = this.climber.next();
+      if (next.done) {
+        this.showStep(this.hillClimber.getCurrentState(), true);
+        return false;
+      }
+      let state = next.value.state;
+      if (next.value.restart == this.restart && state != this.start) {
+        this.steps++;
+      }
+      this.restart = next.value.restart;
+      if (this.hill.getObjective(state) > this.hill.getObjective(this.best)) {
+        this.best = state;
+      }
+      this.hillClimber.changeState(state);
+      this.hillClimberDiagram.move(state);
+      this.showStep(state, false);
+      return true;
+    }
+
+    showStep(state, done) {
+      let neighbors = done ? [] : this.variants.neighbors(state);
+      this.hillDiagram.svgRects
+        .classed('hill-neighbor', d => neighbors.indexOf(d.state) >= 0)
+        .classed('hill-best', d => this.variant == 'randomRestart' && d.state == this.best);
+      let text = `Steps: ${this.steps}   States evaluated: ${this.variants.evaluated}`;
+      if (this.variant == 'randomRestart') {
+        text += `   Restart ${this.restart + 1} of ${RESTARTS}`;
+      }
+      this.info.text(text + (done ? '   (stopped)' : ''));
+    }
+
+    stop() {
+      clearInterval(this.intervalFunction);
+    }
+  }
+
+  let diagram;
+
+  function init() {
+    let variant = diagram ? diagram.variant : 'steepest';
+    if (diagram) {
+      diagram.stop();
+    }
+    diagram = new HCVariantsDiagram('#hillVariantsCanvas', 500, 1000);
+    diagram.setVariant(variant);
+  }
+  init();
+  $('#hillVariantsRestart').click(init);
+  $('#hillVariants .btn').click(function() {
+    $('#hillVariants .btn').removeClass('active');
+    $(this).addClass('active');
+    diagram.setVariant($(this).data('variant'));
+  });
+});

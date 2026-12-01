@@ -39,6 +39,8 @@
       <ul class="content-table">
         <li><a href="#optimization-problem">Optimization Problem</a></li>
         <li><a href="#hill-climbing">Hill Climbing Search</a></li>
+        <li><a href="#hill-climbing-stuck">Where Hill Climbing Gets Stuck</a></li>
+        <li><a href="#hill-climbing-variants">Variants of Hill Climbing</a></li>
         <li><a href="#simulated-annealing">Simulated Annealing</a></li>
         <li><a href="#genetic-algorith">Genetic Algorithm</a></li>
         <li><a href="#searching-with-non-deterministic-actions">Searching with non-deterministic actions</a></li>
@@ -80,6 +82,51 @@
       <div id="hillSearchCanvas">
       </div>
 
+      <h2 id="hill-climbing-stuck">Where Hill Climbing Gets Stuck</h2>
+      <p>Hill climbing stops as soon as no neighbor is better than the current state, which is not always at a global maximum. Each diagram below starts the search from a state at the left; click on another state to start it from there.</p>
+      <div class='row'>
+        <div class="col-md-4">
+          <h4>Local maximum</h4>
+          <p>A peak that is higher than its neighbors but lower than the global maximum: every move from it goes down.</p>
+          <div class="small-hill" id="localMaximumCanvas"></div>
+        </div>
+        <div class="col-md-4">
+          <h4>Plateau</h4>
+          <p>A flat area, here a shoulder from which the landscape rises again: all the neighbors have the same elevation, so none of them is better.</p>
+          <div class="small-hill" id="shoulderCanvas"></div>
+        </div>
+        <div class="col-md-4">
+          <h4>Ridge</h4>
+          <p>A two-dimensional landscape (darker is higher) whose crest rises along the diagonal, while the neighbors of a cell are the 4 adjacent cells: from the crest every neighbor is lower.</p>
+          <div class="small-hill" id="ridgeCanvas"></div>
+        </div>
+      </div>
+
+      <h2 id="hill-climbing-variants">Variants of Hill Climbing</h2>
+      <p>Here the neighbors of a state are the 3 states on each side of it, shown as <span class='inline-legend neighbor'></span> around the current state.</p>
+      <ul>
+        <li><b>Steepest ascent</b> moves to the best neighbor, as above.</li>
+        <li><b>Stochastic</b> hill climbing moves to a random uphill neighbor; it usually takes more steps, but on some landscapes it finds better solutions.</li>
+        <li><b>First-choice</b> hill climbing generates random neighbors until one is better than the current state (at most 20 of them); it evaluates fewer states per step, which matters when a state has many neighbors.</li>
+        <li><b>Random-restart</b> hill climbing runs steepest ascent 5 times, from the clicked state and then from random states, and keeps the best state found, shown as <span class='inline-legend best'></span>.</li>
+      </ul>
+      <p>Choose a variant and click on a state to start it from there; compare the number of steps and of evaluated states.</p>
+      <div class='row'>
+        <div class="col-md-2">
+          <div class='btn btn-primary restart-button' id='hillVariantsRestart'>Restart</div>
+        </div>
+        <div class="col-md-8">
+          <div class="btn-group" id="hillVariants" style="margin-top:20px">
+            <div class='btn btn-default active' data-variant='steepest'>Steepest ascent</div>
+            <div class='btn btn-default' data-variant='stochastic'>Stochastic</div>
+            <div class='btn btn-default' data-variant='firstChoice'>First-choice</div>
+            <div class='btn btn-default' data-variant='randomRestart'>Random-restart</div>
+          </div>
+        </div>
+      </div>
+      <div id="hillVariantsCanvas">
+      </div>
+
       <h2 id="simulated-annealing">Simulated Annealing</h2>
       <p>Simulated Annealing is a combination of Hill Climbing and Random Walk to gain more efficiency and completeness. In this procedure, instead of always moving to the best neighbor, a random neighbor is chosen. If the new state has better objective
         value than the current state, it is always chosen. If not, the algorithm accept the new state with a probability less than one. The probability of choosing a <b>bad state</b> depends on :
@@ -88,7 +135,19 @@
           <li>The temperature</li>
         </ol>
         The temperature T denotes how likely it is for a bad state to be accepted. The procedure starts with a high temperature and decreases it with time. The probability of accepting a bad move decreases exponentially with temperature.</p>
-      <p>The <span class='inline-legend maxima'></span> represents global maximas and <span class='inline-legend anneal-region'></span> represents current state.</p>
+      <p>The diagram below shows the probability of accepting a move from the current state <span class='inline-legend anneal-region'></span> to every other state, as the bars under the hill and as the color of the hill itself (darker is more likely). Moves to higher states are always accepted; at a high temperature the lower states are accepted almost as often, and as the temperature decreases their probability goes to 0, faster for the states that are much lower. Move the slider to change the temperature and click on the hill to change the current state.</p>
+      <div class='row'>
+        <div class="col-md-2">
+          <div class='btn btn-primary restart-button' id='acceptanceRestart'>Restart</div>
+        </div>
+        <div class="col-md-8">
+          <b>Temperature</b>
+          <input style="margin-top:1.5%" type="range" id="acceptanceTempSelector" step="0.1" min="0" max="100" value="50">
+        </div>
+      </div>
+      <div id="acceptanceCanvas"></div>
+
+      <p>In the diagram below the algorithm runs: at each step it picks a random state and moves there with the probability shown above. The <span class='inline-legend maxima'></span> represents global maximas and <span class='inline-legend anneal-region'></span> represents current state.</p>
       <p>Notice how the algorithm shakes violently between states when the temperature is high and then stabilizes to higher states as the temperature decreases.</p>
       <p>Try to set the temperature from the slider to different values and notice how the algorithm behaves.</p>
       <div class='row'>
