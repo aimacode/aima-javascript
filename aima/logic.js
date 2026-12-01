@@ -2036,3 +2036,71 @@ export function folResolution(clauses, query, equality = false, maxClauses = 500
     if (seen.size > maxClauses) return false;
   }
 }
+
+// ______________________________________________________________________________
+// Symbolic differentiation (Exercise 9.21)
+
+const isNum = (x) => typeof x === 'number';
+const same = (a, b) => (isNum(a) || isNum(b) ? a === b : equal(a, b));
+const neg = (x) => (isNum(x) ? -x : new Expr('-', x));
+
+/** The symbolic derivative dy/dx of an arithmetic Expr (+, -, *, /, ** and log), not simplified. */
+export function diff(y, x) {
+  if (same(y, x)) return 1;
+  if (isNum(y) || !y.args.length) return 0;
+  const [u, op, v] = [y.args[0], y.op, y.args[y.args.length - 1]];
+  const E = (o, ...args) => new Expr(o, ...args);
+  if (op === '+') return E('+', diff(u, x), diff(v, x));
+  if (op === '-' && y.args.length === 1) return neg(diff(u, x));
+  if (op === '-') return E('-', diff(u, x), diff(v, x));
+  if (op === '*') return E('+', E('*', u, diff(v, x)), E('*', v, diff(u, x)));
+  if (op === '/') return E('/', E('-', E('*', v, diff(u, x)), E('*', u, diff(v, x))), E('*', v, v));
+  if (op === '**' && isNum(v)) return E('*', E('*', v, E('**', u, v - 1)), diff(u, x));
+  if (op === '**') {
+    return E('+', E('*', E('*', v, E('**', u, E('-', v, 1))), diff(u, x)), E('*', E('*', E('**', u, v), E('log', u)), diff(v, x)));
+  }
+  if (op === 'log') return E('/', diff(u, x), u);
+  throw new Error(`Unknown op: ${op} in diff(${y}, ${x})`);
+}
+
+/** Simplify an arithmetic Expr with the identities of 0 and 1 and a few others. */
+export function simp(x) {
+  if (isNum(x) || !x.args.length) return x;
+  const args = x.args.map(simp), [u, op, v] = [args[0], x.op, args[args.length - 1]];
+  const opposite = () => same(u, neg(v)) || same(v, neg(u));
+  if (op === '+') {
+    if (v === 0) return u;
+    if (u === 0) return v;
+    if (same(u, v)) return new Expr('*', 2, u);
+    if (opposite()) return 0;
+  } else if (op === '-' && args.length === 1) {
+    if (isNum(u)) return -u;
+    if (u.op === '-' && u.args.length === 1) return u.args[0];
+  } else if (op === '-') {
+    if (v === 0) return u;
+    if (u === 0) return neg(v);
+    if (same(u, v)) return 0;
+    if (opposite()) return new Expr('*', 2, u);
+  } else if (op === '*') {
+    if (u === 0 || v === 0) return 0;
+    if (u === 1) return v;
+    if (v === 1) return u;
+    if (same(u, v)) return new Expr('**', u, 2);
+  } else if (op === '/') {
+    if (u === 0) return 0;
+    if (v === 0) return new Expr('Undefined');
+    if (same(u, v)) return 1;
+    if (opposite()) return -1;
+  } else if (op === '**') {
+    if (u === 0) return 0;
+    if (v === 0) return 1;
+    if (u === 1) return 1;
+    if (v === 1) return u;
+  } else if (op === 'log') {
+    if (u === 1) return 0;
+  } else throw new Error(`Unknown op: ${op}`);
+  return new Expr(op, ...args);
+}
+
+/** Differentiate y with respect to x, then simplify. */
+export function d(y, x) { return simp(diff(y, x)); }

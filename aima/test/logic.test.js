@@ -11,7 +11,7 @@ import {
   HybridWumpusAgent, WumpusEnvironment, PlanRoute, location, perceptStench, perceptBreeze, perceptGlitter,
   okToMove, wumpus, satPlan, unify, unifyMm, subst, cascadeSubstitution, standardizeVariables, isVariable,
   FolKB, folFcAsk, folBcAsk, testKb, crimeKb, LogicVariable, TRAIL, appendSolutions, append, demodulate,
-  paramodulate, folToCnf, canonicalClause, subsumes, folResolution,
+  paramodulate, folToCnf, canonicalClause, subsumes, folResolution, diff, simp, d,
 } from '../logic.js';
 import {
   wumpusNeighbours, wumpusEntailedLiterals, OneCNFWumpusAgent, pit as pitAt, wumpus as wumpusAt, breeze as breezeAt,
@@ -564,4 +564,15 @@ test('first-order edge cases: empty substitutions and KBs, facts, no match', () 
   assert.ok(!subsumes(expr('P(A) | Q(B)'), expr('P(x)')));
   // two variants subsume each other
   assert.ok(subsumes(expr('P(x)'), expr('P(y)')) && subsumes(expr('P(y)'), expr('P(x)')));
+});
+
+test('symbolic differentiation: diff, simp and d', () => {
+  const x = expr('x');
+  assert.equal(String(diff(expr('x * x'), x)), '((x * 1) + (x * 1))');
+  assert.equal(String(simp(expr('(x * 1) + (x * 1)'))), '(2 * x)');
+  assert.equal(String(d(expr('x * x - x'), x)), '((2 * x) - 1)');
+  assert.equal(d(expr('y'), x), 0);
+  assert.equal(String(d(expr('log(x)'), x)), '(1 / x)');
+  assert.equal(simp(expr('x / x')), 1);
+  assert.throws(() => diff(expr('F(x)'), x), /Unknown op/);
 });

@@ -118,6 +118,7 @@ The table has one row per algorithm, in the order of the book, and the same rows
 | §9.5.5 | Demodulation | [`demodulate`](aima/logic.js) | [`logic.test.js`](aima/test/logic.test.js) |
 | §9.5.5 | Paramodulation | [`paramodulate`](aima/logic.js) | [`logic.test.js`](aima/test/logic.test.js) |
 | §9.5.6 | Subsumption | [`subsumes`](aima/logic.js) | [`logic.test.js`](aima/test/logic.test.js) |
+| — | Symbolic-Differentiation | [`diff`](aima/logic.js), [`simp`](aima/logic.js), [`d`](aima/logic.js) | [`logic.test.js`](aima/test/logic.test.js) |
 | — | Unify-MM | [`unifyMm`](aima/logic.js) | [`logic.test.js`](aima/test/logic.test.js) |
 | 11.1 | [AIR-CARGO-TRANSPORT-PROBLEM](https://github.com/aimacode/aima-pseudocode/blob/master/md/Air-Cargo-Transport-Problem.md) | [`airCargo`](aima/planning.js) | [`planning.test.js`](aima/test/planning.test.js) |
 | 11.2 | [SPARE-TIRE-PROBLEM](https://github.com/aimacode/aima-pseudocode/blob/master/md/Spare-Tire-Problem.md) | [`spareTire`](aima/planning.js) | [`planning.test.js`](aima/test/planning.test.js) |
