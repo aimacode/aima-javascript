@@ -261,7 +261,7 @@ export class DataSet {
   }
 }
 
-/** [Figure 19.2] The restaurant waiting examples of the book, from aima-data/restaurant.csv. */
+/** [Section 19.2.1] The restaurant waiting examples of the book, from aima-data/restaurant.csv. */
 export function RestaurantDataSet(examples) {
   return new DataSet({
     name: 'restaurant', target: 'Wait', examples,
@@ -490,7 +490,7 @@ export function DecisionListLearner(dataset, maxTestSize) {
 // ______________________________________________________________________________
 // k-nearest neighbors, linear models and neural networks
 
-/** k-nearest neighbors (section 19.7.1): the k closest examples (by dataset.distance) vote. */
+/** [Section 19.7.1] k-nearest neighbors: the k closest examples (by dataset.distance) vote. */
 export function NearestNeighborLearner(dataset, k = 1) {
   return (example) => {
     const best = dataset.examples.map((e, i) => [dataset.distance(e, example), i, e])
@@ -499,7 +499,7 @@ export function NearestNeighborLearner(dataset, k = 1) {
   };
 }
 
-/** [Section 19.6.3] Linear regression by batch gradient descent on the squared error. */
+/** [Section 19.6.1] Linear regression by batch gradient descent on the squared error. */
 export function LinearLearner(dataset, learningRate = 0.01, epochs = 100, rng = Math.random) {
   const idxI = dataset.inputs, idxT = dataset.target, examples = dataset.examples;
   const xs = examples.map((e) => [1, ...idxI.map((i) => e[i])]);
@@ -568,7 +568,7 @@ export function findMaxNode(nodes) {
 }
 
 /**
- * [Figure 21.2 of the 4th edition, 18.23 of the 3rd] Back-propagation learning of the
+ * [Figure 18.24 of the 3rd edition] Back-propagation learning of the
  * weights of a sigmoid network, one example at a time. The target is one-hot encoded
  * over the output units when there are more than one. Returns the trained network.
  */
@@ -810,7 +810,7 @@ export class MultiClassLearner {
 // ______________________________________________________________________________
 // Ensembles
 
-/** Ensemble learning (section 19.8): train every learner and let their predictions vote. */
+/** [Section 19.8] Ensemble learning: train every learner and let their predictions vote. */
 export function EnsembleLearner(learners) {
   return (dataset) => {
     const predictors = learners.map((learner) => asPredict(learner(dataset)));
@@ -825,7 +825,7 @@ export function weightedMode(values, weights) {
   return argmax([...totals.keys()], (v) => totals.get(v));
 }
 
-/** A predictor that takes the vote of the predictors, weighted by weights. */
+/** [Section 19.8.6] A predictor that takes the vote of the predictors, weighted by weights. */
 export function weightedMajority(predictors, weights) {
   const ps = predictors.map(asPredict);
   return (example) => weightedMode(ps.map((p) => p(example)), weights);
@@ -875,7 +875,7 @@ export function WeightedLearner(unweightedLearner, rng = Math.random) {
   return (dataset, weights) => unweightedLearner(replicatedDataset(dataset, weights, undefined, rng));
 }
 
-/** Random forest (section 19.8.2): n decision trees, each on a bagged sample of examples and attributes. */
+/** [Section 19.8.2] Random forest: n decision trees, each on a bagged sample of examples and attributes. */
 export function RandomForest(dataset, n = 5, rng = Math.random) {
   const predictors = Array.from({ length: n }, () => {
     const examples = weightedSampleWithReplacement(dataset.examples.length, dataset.examples,
@@ -959,7 +959,7 @@ function generalizations(examplesSoFar, h, rng) {
 }
 
 /**
- * [Figure 19.2] Current-best-hypothesis learning: keep one hypothesis consistent with the
+ * [Figure 19.2 of the 3rd edition] Current-best-hypothesis learning: keep one hypothesis consistent with the
  * examples seen so far, specializing it on false positives and generalizing it on false
  * negatives, backtracking when no choice works. Returns the hypothesis or 'FAIL'.
  */
@@ -1011,7 +1011,7 @@ export function allHypotheses(examples) {
 /** The hypotheses of the version space V that remain consistent with the example e. */
 export function versionSpaceUpdate(V, e) { return V.filter((h) => isConsistent(e, h)); }
 
-/** [Figure 19.3] Version-space learning: filter all hypotheses through each example in turn. */
+/** [Figure 19.3 of the 3rd edition] Version-space learning: filter all hypotheses through each example in turn. */
 export function versionSpaceLearning(examples) {
   let V = allHypotheses(examples);
   for (const e of examples) if (V.length) V = versionSpaceUpdate(V, e);
@@ -1029,7 +1029,7 @@ export function consistentDet(A, E) {
   return true;
 }
 
-/** [Figure 19.8] A smallest subset of the attributes A that is a consistent determination for E. */
+/** [Figure 19.8 of the 3rd edition] A smallest subset of the attributes A that is a consistent determination for E. */
 export function minimalConsistentDet(E, A) {
   A = [...A];
   for (let i = 0; i <= A.length; i++) {
@@ -1057,7 +1057,7 @@ function substLiteral(s, l) { return { op: l.op, args: l.args.map((a) => (isVari
 let freshCounter = 0;
 
 /**
- * [Figure 19.12] The FOIL learner of first-order Horn clauses, on a knowledge base of
+ * [Figure 19.12 of the 3rd edition] The FOIL learner of first-order Horn clauses, on a knowledge base of
  * ground facts. foil([positives, negatives], target) returns a list of clauses
  * [head, [body literals]] covering the positives and none of the negatives.
  */
@@ -1235,7 +1235,7 @@ export class CountingProbDist {
   }
 }
 
-/** A naive Bayes classifier (section 20.2.2): simple, Gaussian (continuous) or discrete. */
+/** [Section 20.2.2] A naive Bayes classifier: simple, Gaussian (continuous) or discrete. */
 export function NaiveBayesLearner(dataset, continuous = true, simple = false) {
   if (simple) return NaiveBayesSimple(dataset);
   return continuous ? NaiveBayesContinuous(dataset) : NaiveBayesDiscrete(dataset);
@@ -1332,7 +1332,7 @@ export function gaussianMixtureEM(data, k, epsilon = 1e-4, maxIterations = 100, 
 }
 
 /**
- * [Section 20.3.2] EM for a naive Bayes model with a hidden k-valued class over binary
+ * [Section 20.3.2] EM for a Bayes net with a hidden variable, a naive Bayes model with a hidden k-valued class over binary
  * feature vectors (the bags of candy): returns the class weights, the matrix of
  * probabilities P(feature f = 1 | class i) and the responsibilities.
  */
