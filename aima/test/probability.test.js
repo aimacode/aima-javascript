@@ -7,7 +7,7 @@ import {
   likelihoodWeighting, gibbsAsk, HiddenMarkovModel, forward, forwardBackward, viterbi, fixedLagSmoothing,
   particleFiltering, KalmanFilter, kalmanFilter, DynamicBayesNet, om, generateCitationWorld, generateSeismicWorld,
   generateRadarWorld, FONT, render, generateImage, letterBigramModel, generateMarkovLetters, DecisionNetwork,
-  InformationGatheringAgent,
+  InformationGatheringAgent, generateLetters, uniformEarth,
 } from '../probability.js';
 import { hmmSample, hmmMixture, mazeHmm } from '../probability.js';
 import { ProbabilisticWumpusAgent } from '../probability.js';
@@ -463,4 +463,45 @@ test('ProbabilisticWumpusAgent: the danger of the squares (Section 13.6, Exercis
   close(danger.get('1,3'), 0.31, 0.005);
   close(danger.get('2,2'), 0.86, 0.005);
   assert.deepEqual(agent.chooseRisk([[2, 2], [3, 1]]), [3, 1]);
+});
+
+test('edge cases of the generative programs: nothing to generate, one item, certain detections', () => {
+  const rng = new RNG(21);
+  // no letters: a blank image; the bigram model of no words is empty, and lambda = 0 gives no letters
+  assert.deepEqual(generateLetters(0, rng), []);
+  assert.ok(render([], 8, 12).flat().every((x) => x === 0));
+  const [initial, transition] = letterBigramModel([]);
+  assert.equal(initial.size + transition.size, 0);
+  assert.deepEqual(generateMarkovLetters(0, initial, transition, rng), []);
+  // a single one-letter word: every letter is that one (no transition, so back to the initial)
+  const [i1, t1] = letterBigramModel(['a']);
+  assert.ok(generateMarkovLetters(20, i1, t1, rng).every((c) => c === 'a'));
+  // the citation world with no citations, or exactly one
+  assert.deepEqual(generateCitationWorld(0, new RNG(22))[2], []);
+  const [, papers, [only, ...rest]] = generateCitationWorld(1, new RNG(23));
+  assert.ok(papers.length === 0 || (only && rest.length === 0 && papers.includes(only.citedPaper)));
+  // no stations detect nothing; no events and no noise give an empty world
+  assert.deepEqual(generateSeismicWorld([], 3600, 1 / 1800, 1 / 600, uniformEarth, new RNG(24))[1], []);
+  assert.deepEqual(generateSeismicWorld([[0, 0]], 3600, 0, 0, uniformEarth, new RNG(25)), [[], []]);
+  const [events, detections] = generateSeismicWorld([[0, 0]], 3600, 1 / 1800, 0, uniformEarth, new RNG(26));
+  assert.ok(detections.every((d) => d.station === 0 && events.includes(d.event)));
+  // radar: no time steps, and detection of probability 1 or 0 without false alarms
+  assert.deepEqual(generateRadarWorld(0), [[], []]);
+  const always = generateRadarWorld(20, { falseAlarmRate: 0, detectionProb: () => 1, rng: new RNG(27) });
+  const steps = always[0].reduce((s, a) => s + a.track.size, 0);
+  assert.equal(always[1].length, steps);
+  const never = generateRadarWorld(20, { falseAlarmRate: 0, detectionProb: () => 0, rng: new RNG(28) });
+  assert.deepEqual(never[1], []);
+});
+
+test('edge cases: an empty Bayesian network, a dynamic network of one step', () => {
+  const empty = new BayesNet([]);
+  assert.deepEqual(empty.variables, []);
+  assert.deepEqual(priorSample(empty, new RNG(29)), {});
+  // one step of evidence: the same filtered estimate as the forward step of the umbrella HMM
+  const dbn = new DynamicBayesNet([['Rain', '', 0.3]], [['Rain', 'Rain_prev', { T: 0.7, F: 0.3 }]],
+    [['Umbrella', 'Rain', { T: 0.9, F: 0.2 }]]);
+  const hmm = new HiddenMarkovModel([[0.7, 0.3], [0.3, 0.7]], [[0.9, 0.2], [0.1, 0.8]], [0.3, 0.7]);
+  close(dbn.filter([{ Umbrella: true }], 'Rain').get(true), forward(hmm, hmm.prior, true)[0], 1e-12);
+  assert.deepEqual(dbn.unroll(1).variables, ['Rain_0', 'Rain_1', 'Umbrella_1']);
 });
