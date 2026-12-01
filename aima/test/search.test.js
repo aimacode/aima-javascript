@@ -114,12 +114,17 @@ test('bidirectionalBreadthFirstSearch meets in the middle with the fewest steps'
   assert.equal(bidirectionalBreadthFirstSearch(new GraphProblem('A', 'C', UndirectedGraph({ A: { B: 1 }, C: { D: 1 } }))), null);
 });
 
-test('bidirectionalSearch (MM) returns the optimal cost', () => {
-  assert.equal(bidirectionalSearch(romania()), 418);
-  assert.equal(bidirectionalSearch(new GraphProblem('Oradea', 'Eforie', romaniaMap)),
-    uniformCostSearch(new GraphProblem('Oradea', 'Eforie', romaniaMap)).pathCost);
-  assert.equal(bidirectionalSearch(eightPuzzle()), 12);
-  assert.equal(bidirectionalSearch(new EightPuzzle([1, 2, 3, 4, 5, 6, 0, 7, 8])), 2);
+test('bidirectionalSearch (MM) returns the goal node of an optimal path', () => {
+  const node = bidirectionalSearch(romania());
+  assert.deepEqual(node.pathStates(), ['Arad', ...optimal]);
+  assert.equal(node.pathCost, 418);
+  const p = new GraphProblem('Oradea', 'Eforie', romaniaMap);
+  const n = bidirectionalSearch(p);
+  assert.equal(n.pathStates()[0], 'Oradea');
+  assert.equal(n.state, 'Eforie');
+  assert.equal(n.pathCost, uniformCostSearch(p).pathCost);
+  assert.equal(bidirectionalSearch(eightPuzzle()).pathCost, 12);
+  assert.deepEqual(bidirectionalSearch(new EightPuzzle([1, 2, 3, 4, 5, 6, 0, 7, 8])).solution(), ['RIGHT', 'RIGHT']);
 });
 
 test('greedyBestFirstGraphSearch goes through Fagaras', () => {
@@ -357,13 +362,12 @@ test('search edge cases: the start is already a goal', () => {
   for (const search of [breadthFirstTreeSearch, depthFirstTreeSearch, breadthFirstGraphSearch, depthFirstGraphSearch,
     uniformCostSearch, uniformCostTreeSearch, iterativeDeepeningSearch, bidirectionalBreadthFirstSearch, astarSearch,
     astarTreeSearch, iterativeDeepeningAstarSearch, recursiveBestFirstSearch, (p) => smaStarSearch(p, 3),
-    (p) => depthLimitedSearch(p, 0), (p) => greedyBestFirstGraphSearch(p, (n) => p.h(n))]) {
+    (p) => depthLimitedSearch(p, 0), (p) => greedyBestFirstGraphSearch(p, (n) => p.h(n)), bidirectionalSearch]) {
     const node = search(solved());
     assert.equal(node.state, 'Arad');
     assert.equal(node.depth, 0);
     assert.equal(node.pathCost, 0);
   }
-  assert.equal(bidirectionalSearch(solved()), 0);
   const goal = [1, 2, 3, 4, 5, 6, 7, 8, 0];
   assert.ok(new EightPuzzle(goal).checkSolvability(goal));
   assert.equal(new EightPuzzle(goal).h(new Node(goal)), 0);
@@ -376,10 +380,10 @@ test('search edge cases: the start is already a goal', () => {
 test('search edge cases: no solution and depth limit 0', () => {
   for (const search of [breadthFirstTreeSearch, depthFirstTreeSearch, breadthFirstGraphSearch, depthFirstGraphSearch,
     uniformCostSearch, iterativeDeepeningSearch, astarSearch, iterativeDeepeningAstarSearch, recursiveBestFirstSearch,
-    (p) => smaStarSearch(p, 10), (p) => depthLimitedSearch(p, 5)]) {
+    (p) => smaStarSearch(p, 10), (p) => depthLimitedSearch(p, 5), bidirectionalSearch,
+    bidirectionalBreadthFirstSearch]) {
     assert.equal(search(deadEnd()), null);
   }
-  assert.equal(bidirectionalSearch(deadEnd()), Infinity);
   assert.equal(depthLimitedSearch(romania(), 0), 'cutoff');
   assert.equal(depthLimitedSearch(deadEnd(), 1), 'cutoff');
   assert.equal(depthLimitedSearch(deadEnd(), 2), null);
