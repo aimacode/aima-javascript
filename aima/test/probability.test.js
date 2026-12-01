@@ -277,6 +277,16 @@ test('InformationGatheringAgent requests information worth its cost (Figure 16.9
   costs = { Oil: 1, Survey: 1 };
   assert.equal(agent.execute([true]), 'drill');
   assert.equal(agent.vpi(agent.variables[0]), 0);
+  // equal ratios pick the first variable, whose value of information, equal to its cost, is
+  // not worth it: the agent acts
+  costs = { Oil: 5, Survey: 5 };
+  assert.equal(agent.execute([]), 'drill');
+  // nothing to observe: the agent acts at once
+  const blind = new Prospector(new OilNetwork(), OilNetwork.oilGiven);
+  blind.variables = [];
+  assert.equal(blind.execute([]), 'drill');
+  // a decision network with a single action recommends it
+  assert.equal(new DecisionNetwork('drill', null).bestAction(), 'drill');
 });
 
 test('edge cases: a single variable, deterministic CPTs and evidence equal to the query', () => {

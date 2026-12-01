@@ -195,8 +195,13 @@ export function policyIteration(mdp, rng = Math.random, epsilon = 1e-6) {
     U = policyEvaluation(pi, U, mdp);
     let unchanged = true;
     for (const s of mdp.states) {
+      // as in Figure 17.9, the action changes only when another one is strictly better, so
+      // that ties keep the current policy
       const a = bestAction(mdp, s, U);
-      if (a !== pi.get(s)) { pi.set(s, a); unchanged = false; }
+      if (a !== pi.get(s) && expectedUtility(a, s, U, mdp) > expectedUtility(pi.get(s), s, U, mdp)) {
+        pi.set(s, a);
+        unchanged = false;
+      }
     }
     if (unchanged && [...mdp.states].every((s) => Math.abs(U.get(s) - previous.get(s)) <= epsilon)) return pi;
   }

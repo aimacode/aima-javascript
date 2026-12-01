@@ -1144,6 +1144,8 @@ export class InformationGatheringAgent {
 
   execute(percept) {
     this.observation = this.integratePercept(percept);
+    // nothing left to observe: act at once
+    if (!this.variables.length) return this.decnet.bestAction();
     const ratios = this.vpiCostRatio(this.variables);
     let j = 0;
     ratios.forEach((r, i) => { if (r > ratios[j]) j = i; });
