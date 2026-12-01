@@ -26,7 +26,11 @@ $(document).ready(function() {
     options.nodes.next.fill = 'hsla(126, 100%, 69%, 1)';
     options.edges.showCost = true;
 
+    // The lists drawn last, so that a step forward can be animated
+    var previous = null;
+
     var drawState = function(n) {
+      var step = n;
       var graph = new DefaultGraph();
       var graphProblem = new GraphProblem(graph.nodes, graph.edges, 'A', 'A');
       var graphAgent = new GraphAgent(graphProblem);
@@ -91,6 +95,25 @@ $(document).ready(function() {
       var frontier = drawList(priorityTwo, graphProblem.frontier, graphProblem, options, costMap);
       var explored = drawList(exploredTwo, graphProblem.explored, graphProblem, options, costMap);
       var nodes = Object.assign({}, frontier, explored);
+      if (previous != null && step == previous.n + 1) {
+        //The expanded node leaves the priority queue to the right and enters
+        //the explored nodes from the left
+        var position = (i) => ({ x: (i % 4) * 50 + 40, y: Math.floor(i / 4) * 50 + 20 });
+        animateList(priorityQueueCanvas, priorityTwo, frontier, previous.frontier, graphProblem.frontier, position,
+          function(key, x, y) {
+            var circle = priorityTwo.makeCircle(x, y, 15);
+            circle.fill = key == previous.next ? options.nodes.next.fill : options.nodes.frontier.fill;
+            return priorityTwo.makeGroup(circle, priorityTwo.makeText(costMap[key], x, y));
+          }, { enter: [40, 0], exit: [60, 0] });
+        animateList(exploredQueueCanvas, exploredTwo, explored, previous.explored, graphProblem.explored, position,
+          null, { enter: [-60, 0], enterLast: true });
+      }
+      previous = {
+        n: step,
+        frontier: graphProblem.frontier.slice(),
+        explored: graphProblem.explored.slice(),
+        next: graphProblem.nextToExpand
+      };
       //Draw it in the front end
       $('.ucsSeparation').html(maxCost);
     }
