@@ -1,0 +1,143 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Rules, Lexicon, Grammar, ProbRules, ProbLexicon, ProbGrammar, Chart, CYKParse } from '../nlp.js';
+
+const close = (a, b, tol = 1e-12) => assert.ok(Math.abs(a - b) <= tol, `${a} != ${b}`);
+
+// The words at the leaves of a chart edge
+const leaves = (edge) => edge[3].flatMap((x) => (x.length === 2 ? [x[1]] : leaves(x)));
+
+// The probability of the tree of a chart edge: the product of its rule and word probabilities
+function treeProb(edge, P) {
+  return edge[3].reduce((p, x) => p * (x.length === 2 ? P[`${x[0]} -> ${x[1]}`] : treeProb(x, P)),
+    P[`${edge[2]} -> ${edge[3].map((x) => (x.length === 2 ? x[0] : x[2])).join(' ')}`]);
+}
+
+// A grammar and the probability table of its rules from lines 'p: X -> Y Z' (lowercase words are terminals)
+function pcfg(lines) {
+  const rules = {}, lexicon = {}, P = {};
+  for (const line of lines) {
+    const [p, rule] = line.split(': '), [lhs, rhs] = rule.split(' -> ');
+    const syms = (rhs ?? '').trim().split(/\s+/).filter(Boolean);
+    P[`${lhs} -> ${syms.join(' ')}`] = Number(p);
+    if (syms.length === 1 && /^[a-z]/.test(syms[0])) (lexicon[lhs] ??= []).push(syms[0]);
+    else (rules[lhs] ??= []).push(syms);
+  }
+  return [new Grammar('g', rules, lexicon), P];
+}
+
+// 23-Natural-Language-For-Communication/ex_3
+test('ch23_ex3: the VP grammar: which phrases are VPs, and P("is well well")', () => {
+  const [g, P] = pcfg(['0.1: VP -> Verb', '0.2: VP -> Copula Adjective', '0.5: VP -> Verb The Noun', '0.2: VP -> VP Adverb',
+    '1: The -> the', '0.5: Verb -> is', '0.5: Verb -> shoots', '0.8: Copula -> is', '0.2: Copula -> seems',
+    '0.5: Adjective -> unwell', '0.5: Adjective -> well', '0.5: Adverb -> well', '0.5: Adverb -> badly',
+    '0.6: Noun -> duck', '0.4: Noun -> well']);
+  const vp = (s) => new Chart(g).parses(s, 'VP');
+  assert.deepEqual(['shoots the duck well well well', 'seems the well well', 'shoots the unwell well badly'].map((s) => vp(s).length > 0),
+    [true, false, false]);
+  const parses = vp('is well well');
+  for (const e of parses) assert.equal(leaves(e).join(' '), 'is well well');
+  assert.equal(parses.length, 2);
+  const p = parses.reduce((s, e) => s + treeProb(e, P), 0);
+  close(p, 0.2 * 0.2 * 0.1 * 0.5 * 0.5 * 0.5 + 0.2 * 0.2 * 0.8 * 0.5 * 0.5);
+});
+
+// 23-Natural-Language-For-Communication/ex_4
+test('ch23_ex4: the NP grammar with an empty AdjString: which phrases are NPs, and P("the green green")', () => {
+  const [g, P] = pcfg(['0.6: NP -> Det AdjString Noun', '0.4: NP -> Det NounNounCompound', '0.5: AdjString -> Adj AdjString',
+    '0.5: AdjString -> ', '1: NounNounCompound -> Noun Noun', '0.8: Det -> the', '0.2: Det -> a', '0.5: Adj -> small',
+    '0.5: Adj -> green', '0.6: Noun -> village', '0.4: Noun -> green']);
+  const np = (s) => new Chart(g).parses(s, 'NP');
+  assert.deepEqual(['a small green village', 'a green green green', 'a small village green'].map((s) => np(s).length > 0),
+    [true, true, false]);
+  const parses = np('the green green');
+  for (const e of parses) assert.equal(leaves(e).join(' '), 'the green green');
+  assert.equal(parses.length, 2);
+  const p = parses.reduce((s, e) => s + treeProb(e, P), 0);
+  close(p, 0.6 * 0.8 * (0.5 * 0.5 * 0.5) * 0.4 + 0.4 * 0.8 * 1 * 0.4 * 0.4);
+});
+
+// All the strings over the letters up to the given length
+const strings = (letters, n) => (n === 0 ? [[]] : [...strings(letters, n - 1), ...strings(letters, n - 1)
+  .filter((s) => s.length === n - 1).flatMap((s) => letters.map((l) => [...s, l]))]);
+
+// 23-Natural-Language-For-Communication/ex_6
+test('ch23_ex6: grammars for a^n b^n and for even palindromes', () => {
+  const lex = Lexicon({ A: 'a', B: 'b' });
+  const anbn = new Grammar('anbn', Rules({ S: 'A S B | A B' }), lex);
+  const pal = new Grammar('pal', Rules({ S: 'A S A | B S B | A A | B B' }), lex);
+  for (const s of strings(['a', 'b'], 6).filter((x) => x.length)) {
+    const n = s.length / 2, isAnbn = s.length % 2 === 0 && s.every((c, i) => c === (i < n ? 'a' : 'b'));
+    const isPal = s.length % 2 === 0 && s.every((c, i) => c === s[s.length - 1 - i]);
+    assert.equal(new Chart(anbn).parses(s).length > 0, isAnbn, s.join(''));
+    assert.equal(new Chart(pal).parses(s).length > 0, isPal, s.join(''));
+  }
+});
+
+// 23-Natural-Language-For-Communication/ex_7
+test('ch23_ex7: grammars (B) and (C) generate the sentence, (A) does not', () => {
+  const lex = Lexicon({ Pronoun: 'someone', Verb: 'walked', Adv: 'slowly', Prep: 'to', Article: 'the', Noun: 'supermarket' });
+  const grammars = [
+    Rules({ S: 'NP VP', NP: 'Pronoun | Article Noun | Noun', VP: 'VP PP | VP Adv Adv | Verb', PP: 'Prep NP' }),
+    Rules({ S: 'NP VP', NP: 'Pronoun | Noun | Article NP', VP: 'Verb Vmod', Vmod: 'Adv Vmod | Adv', Adv: 'PP', PP: 'Prep NP' }),
+    Rules({ S: 'NP VP', NP: 'Pronoun | Article NP | Noun', VP: 'Verb Adv', Adv: 'Adv Adv | PP', PP: 'Prep NP' }),
+  ];
+  const sentence = 'someone walked slowly to the supermarket';
+  const parses = grammars.map((r) => new Chart(new Grammar('g', r, lex)).parses(sentence));
+  assert.deepEqual(parses.map((p) => p.length > 0), [false, true, true]);
+  for (const p of parses) for (const e of p) assert.equal(leaves(e).join(' '), sentence);
+});
+
+// 23-Natural-Language-For-Communication/ex_11
+test('ch23_ex11: the parses of "Sally swims in streams and pools" match a brute-force count', () => {
+  const rules = Rules({ S: 'NP VP', NP: 'Noun | NP And NP | NP PP', VP: 'Verb | VP And VP | VP PP', PP: 'Prep NP' });
+  const lex = Lexicon({ Noun: 'Sally | pools | streams | swims', Prep: 'in', Verb: 'pools | streams | swims', And: 'and' });
+  const g = new Grammar('toy', rules, lex), ws = 'Sally swims in streams and pools'.split(' ');
+  // the number of derivations of ws[i..j) from X, by splitting the span over the right-hand sides
+  const memo = new Map();
+  const count = (X, i, j) => {
+    const k = `${X},${i},${j}`;
+    if (memo.has(k)) return memo.get(k);
+    let n = X in lex ? (j === i + 1 && g.isa(ws[i], X) ? 1 : 0) : 0;
+    const splits = (syms, a) => {
+      if (!syms.length) return a === j ? 1 : 0;
+      let s = 0;
+      for (let b = a + 1; b <= j - syms.length + 1; b++) s += count(syms[0], a, b) * splits(syms.slice(1), b);
+      return s;
+    };
+    for (const rhs of rules[X] ?? []) n += splits(rhs, i);
+    memo.set(k, n);
+    return n;
+  };
+  const parses = new Chart(g).parses(ws);
+  for (const e of parses) assert.equal(leaves(e).join(' '), ws.join(' '));
+  assert.equal(parses.length, count('S', 0, ws.length));
+  assert.ok(parses.length >= 2);
+});
+
+// 23-Natural-Language-For-Communication/ex_12
+test('ch23_ex12: subject-verb agreement accepts "I smell the wumpus" and rejects "I smells the wumpus"', () => {
+  const g = new Grammar('agree', Rules({ S: 'NP1 VP1 | NP3 VP3', VP1: 'Verb1 NP1 | Verb1 NP3', VP3: 'Verb3 NP1 | Verb3 NP3',
+    NP3: 'Article Noun' }), Lexicon({ NP1: 'I', Verb1: 'smell', Verb3: 'smells', Article: 'the', Noun: 'wumpus' }));
+  assert.equal(new Chart(g).parses('I smell the wumpus').length, 1);
+  assert.equal(new Chart(g).parses('I smells the wumpus').length, 0);
+  assert.equal(new Chart(g).parses('the wumpus smells I').length, 1);
+});
+
+// 23-Natural-Language-For-Communication/ex_13
+test('ch23_ex13: CYK picks the more probable of the two parses of "I can fish"', () => {
+  // NP -> Noun | Pronoun folded into the lexicon to get Chomsky normal form
+  const g = new ProbGrammar('fish', ProbRules({ S: 'NP VP [1]', VP: 'Verb NP [0.8] | Modal Verb [0.2]' }),
+    ProbLexicon({ NP: 'can [0.06] | fish [0.18] | I [0.16]', Verb: 'can [0.01] | fish [0.1]', Modal: 'can [0.3]' }));
+  const verbNp = 1 * 0.16 * 0.8 * 0.01 * 0.18, modalVerb = 1 * 0.16 * 0.2 * 0.3 * 0.1;
+  close(CYKParse(['I', 'can', 'fish'], g).get('S,0,3'), Math.max(verbNp, modalVerb));
+  assert.ok(modalVerb > verbNp);
+});
+
+// 23-Natural-Language-For-Communication/ex_15
+test('ch23_ex15: article-noun agreement: "agents" and "an agent" are NPs, "agent" and "an agents" are not', () => {
+  const g = new Grammar('E1', Rules({ NP: 'NounPl | ArticleSg NounSg | ArticleAny NounSg | ArticleAny NounPl' }),
+    Lexicon({ NounSg: 'agent', NounPl: 'agents', ArticleSg: 'a | an', ArticleAny: 'the' }));
+  const np = (s) => new Chart(g).parses(s, 'NP').length > 0;
+  assert.deepEqual(['agents', 'an agent', 'agent', 'an agents', 'the agent', 'the agents'].map(np), [true, true, false, false, true, true]);
+});
