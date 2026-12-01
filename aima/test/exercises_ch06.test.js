@@ -395,8 +395,9 @@ test('ch06_ex14: AC-4 prunes the same domains as AC-3 and AC-3b', () => {
     if (!results[0][0]) wipeouts++;
   }
   assert.ok(wipeouts > 0 && wipeouts < 40, String(wipeouts));
-  // the community answer counts 2616, 1467 and 7026 consistency checks on 30 CSPs drawn with Python's
-  // generator: AC-3b needs the fewest and AC-4 the most, as here
+  // aima-python counts 2612, 1450 and 7036 consistency checks on 30 CSPs drawn with its generator (the
+  // community answer, 2616, 1467 and 7026, with another queue order): AC-3b needs the fewest and AC-4
+  // the most, as here
   assert.ok(checks[1] < checks[0] && checks[0] < checks[2], String(checks));
 });
 

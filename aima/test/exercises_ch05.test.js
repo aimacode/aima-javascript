@@ -356,9 +356,9 @@ test('ch05_ex18: expectiminimax on the trivial chance game, and pruning with bou
   // without bounds only the eighth leaf is pruned (by the min node), with values in [-2, 2] more are
   assert.equal(free.leaves, 7);
   assert.ok(bounded.leaves < 7);
-  // as in the community answer: the internal values, and 5 leaves of 8 evaluated, since Star1 passes the
-  // window of the chance node to the MIN node below it (the answer counts 6 for an implementation that
-  // tests the bound only after each child of the chance node is fully evaluated)
+  // as in the community answer: the internal values, and the leaves 6, 7 and 8 pruned, since Star1
+  // searches each child of a chance node with its own window (the leaves are searched from left to
+  // right, so the 5 evaluated are the first 5)
   assert.deepEqual(tree.children.flatMap((c) => c.outcomes.map(([, m]) => emmValue(m))), [2, 1, 0, -1]);
   assert.deepEqual(values, [1.5, -0.5]);
   assert.equal(bounded.leaves, 5);
@@ -376,6 +376,7 @@ function randomChanceTree(rng, b = 3) {
 // 5-Adversarial-Search/ex_19
 test('ch05_ex19: *-alpha-beta returns the expectiminimax value evaluating no more leaves', () => {
   const rng = mulberry32(19);
+  let total = 0, saved = 0;
   for (let i = 0; i < 20; i++) {
     const t = randomChanceTree(rng);
     const full = { leaves: 0 }, pruned = { leaves: 0 };
@@ -383,7 +384,12 @@ test('ch05_ex19: *-alpha-beta returns the expectiminimax value evaluating no mor
     assert.ok(Math.abs(exact - emmValue(t)) < 1e-12);
     assert.ok(Math.abs(star1(t, -Infinity, Infinity, -1, 1, pruned) - exact) < 1e-12);
     assert.ok(pruned.leaves <= full.leaves);
+    total += full.leaves;
+    saved += full.leaves - pruned.leaves;
   }
+  // the bounds on the leaves prune some of them (aima-python prunes 617 of 1970 on its trees, drawn
+  // with another generator)
+  assert.ok(saved > 0 && saved < total, `${saved} of ${total}`);
 });
 
 // 5-Adversarial-Search/ex_20
