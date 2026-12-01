@@ -118,6 +118,15 @@ test('HITS: hubs and authorities of a small web', () => {
   assert.ok(Math.abs(norm((p) => p.hub) - 1) < 1e-9 && Math.abs(norm((p) => p.authority) - 1) < 1e-9);
 });
 
+test('HITS edge cases: no relevant page, a single page without links', () => {
+  const index = new Map([['A', new Page('A')]]);
+  const content = new Map([['A', 'a lonely page']]);
+  assert.equal(HITS('wumpus', index, content).size, 0);
+  const pages = HITS('lonely', index, content);
+  assert.deepEqual([...pages.keys()], ['A']);
+  assert.deepEqual([pages.get('A').hub, pages.get('A').authority], [0, 0]);
+});
+
 test('Grammar: rules, lexicon and random sentences', () => {
   assert.deepEqual(Rules({ A: 'B C | D E', B: 'E | a | b c' }), { A: [['B', 'C'], ['D', 'E']], B: [['E'], ['a'], ['b', 'c']] });
   assert.deepEqual(Lexicon({ Article: 'the | a | an' }), { Article: ['the', 'a', 'an'] });

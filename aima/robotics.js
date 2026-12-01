@@ -38,7 +38,9 @@ export class MCLmap {
  * [Figure 26.6] Monte Carlo localization, one step: move each of the N particles S (sampled
  * from the map when not given) with the motion model PMotionSample(state, v, w) for the
  * action a = {v, w}, weight it by the likelihood PSensor(z_j, ray_j) of each range reading,
- * and resample N particles in proportion to the weights.
+ * and resample N particles in proportion to the weights. The figure leaves the resampling
+ * undefined when every weight is 0 (no particle explains the readings): the robot is then
+ * lost, and N new particles are sampled from the map, as in the initialization phase.
  */
 export function monteCarloLocalization(a, z, N, PMotionSample, PSensor, m, S, rng = Math.random) {
   S = S ?? Array.from({ length: N }, () => m.sample(rng));
@@ -53,6 +55,7 @@ export function monteCarloLocalization(a, z, N, PMotionSample, PSensor, m, S, rn
   const totals = [];
   for (const w of weights) totals.push(w + (totals.length ? totals[totals.length - 1] : 0));
   const total = totals[totals.length - 1];
+  if (!(total > 0)) return Array.from({ length: N }, () => m.sample(rng));
   return Array.from({ length: N }, () => {
     const r = rng() * total;
     let i = 0;
@@ -61,7 +64,8 @@ export function monteCarloLocalization(a, z, N, PMotionSample, PSensor, m, S, rn
   });
 }
 
-/** [Figure 29.1 of the 3rd edition] A generator of 1, 2, 4, 8, ... for as long as it is asked. */
+/** [Figure 29.1 of the 3rd edition] A generator of 1, 2, 4, 8, ... for as long as it is asked;
+ * the powers are BigInts, exact for every k (a Number would be Infinity from 2^1024). */
 export function* powersOf2() {
-  for (let i = 1; ; i *= 2) yield i;
+  for (let i = 1n; ; i *= 2n) yield i;
 }
