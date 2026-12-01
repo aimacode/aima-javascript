@@ -1,0 +1,401 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  mulberry32, Expr, expr, symbols, equal, key, KB, PropKB, KBAgentProgram, isSymbol, isVarSymbol, isPropSymbol,
+  gensym, variables, isDefiniteClause, parseDefiniteClause, ttEntails, ttTrue, propSymbols, constantSymbols,
+  predicateSymbols, plTrue, toCnf, eliminateImplications, moveNotInwards, distributeAndOverOr, associate,
+  dissociate, conjuncts, disjuncts, plResolution, PropDefiniteKB, plFcEntails, hornClausesKB, definiteClausesKB,
+  wumpusKb, wumpusWorldInference, noBranchingHeuristic, moms, momsf, posit, zm, dlis, dlcs, jw, jw2,
+  dpllSatisfiable, findPureSymbol, findUnitClause, unitClauseAssign, inspectLiteral, noRestart, luby, glucose,
+  simplifyClauses, cdclSatisfiable, SATSolver, WalkSAT, MapColoringSAT, WumpusKB, WumpusPosition,
+  HybridWumpusAgent, WumpusEnvironment, PlanRoute, location, perceptStench, perceptBreeze, perceptGlitter,
+  okToMove, wumpus, satPlan, unify, unifyMm, subst, cascadeSubstitution, standardizeVariables, isVariable,
+  FolKB, folFcAsk, folBcAsk, testKb, crimeKb, LogicVariable, TRAIL, appendSolutions, append, demodulate,
+  paramodulate, folToCnf, canonicalClause, subsumes, folResolution,
+} from '../logic.js';
+
+const [A, B, C, D, E, F, P, Q, x, y, z, u] = symbols('A B C D E F P Q x y z u');
+const show = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)]));
+
+test('Expr, expr and the symbol predicates', () => {
+  assert.equal(String(expr('P <=> Q(1)')), '(P <=> Q(1))');
+  assert.equal(String(expr('P & Q | ~R(x, F(x))')), '((P & Q) | ~R(x, F(x)))');
+  assert.equal(String(expr('A ==> B | C')), '((A ==> B) | C)');
+  assert.equal(String(expr('~A ^ B & C')), '(~A ^ (B & C))');
+  assert.equal(String(expr('x + y * 2 - 1')), '((x + (y * 2)) - 1)');
+  assert.equal(String(expr('-x**2')), '-(x ** 2)');
+  assert.deepEqual(expr('P11, P12').map(String), ['P11', 'P12']);
+  assert.ok(equal(F.call(x), new Expr('F', x)));
+  assert.ok(equal(A.and(B).or(C.not()), expr('A & B | ~C')));
+  assert.ok(isSymbol('N245') && !isSymbol('1L') && !isSymbol(''));
+  assert.ok(isVarSymbol('xt') && !isVarSymbol('Txt'));
+  assert.ok(isPropSymbol('Txt') && !isPropSymbol('xt'));
+  assert.deepEqual(variables(expr('F(x, x) & G(x, y) & H(y, z) & R(A, z, 2)')).map(String), ['x', 'y', 'z']);
+  const [s1, s2] = [gensym(), gensym()];
+  assert.ok(!equal(s1, s2) && isVariable(s1) && gensym('v_').op.startsWith('v_'));
+});
+
+test('KB: the abstract class and ask', () => {
+  assert.throws(() => new KB().tell(expr('P')));
+  class ListKB extends KB {
+    constructor(s) { super(); this.facts = []; if (s) this.tell(s); }
+    tell(s) { this.facts.push(s); }
+    * askGenerator(q) { for (const f of this.facts) { const t = unify(q, f, {}); if (t !== null) yield t; } }
+  }
+  const kb = new ListKB(expr('Brother(Cain, Abel)'));
+  kb.tell(expr('Brother(Abel, Cain)'));
+  assert.deepEqual(show(kb.ask(expr('Brother(x, Abel)'))), { x: 'Cain' });
+  assert.deepEqual([...kb.askGenerator(expr('Brother(x, y)'))].map(show), [{ x: 'Cain', y: 'Abel' }, { x: 'Abel', y: 'Cain' }]);
+  assert.equal(kb.ask(expr('Sister(x, Abel)')), false);
+});
+
+test('PropKB: tell, ask, retract and the wumpus KB of Figure 7.4', () => {
+  const kb = new PropKB();
+  assert.ok([A, C, D, E, Q].every((s) => kb.ask(s) === false));
+  kb.tell(A.and(E));
+  assert.deepEqual(kb.ask(A), {});
+  kb.tell(E.implies(C));
+  assert.deepEqual(kb.ask(C), {});
+  kb.retract(E);
+  assert.equal(kb.ask(E), false);
+  assert.equal(kb.ask(C), false);
+  assert.ok(new PropKB(expr('A & B')).askIfTrue(B));
+  const w = wumpusKb();
+  assert.deepEqual(w.ask(expr('~P12 & ~P21')), {});
+  assert.deepEqual(w.ask(expr('P22 | P31')), {});
+  assert.equal(w.ask(expr('P22')), false);
+});
+
+test('KBAgentProgram: tell the percept, ask the action, tell the action', () => {
+  const kb = new FolKB(['Percept(Dirty, t) ==> ShouldDo(Suck, t)', 'Percept(Clean, t) ==> ShouldDo(Right, t)']);
+  const program = KBAgentProgram(kb);
+  assert.deepEqual([expr('Dirty'), expr('Clean'), expr('Dirty')].map((p) => String(program(p))), ['Suck', 'Right', 'Suck']);
+  assert.deepEqual(kb.clauses.slice(-2).map(String), ['Percept(Dirty, 2)', 'Did(Suck, 2)']);
+});
+
+test('definite clauses', () => {
+  assert.ok(isDefiniteClause(expr('A & B & C & D ==> E')));
+  assert.ok(isDefiniteClause(expr('Farmer(Mac)')));
+  assert.ok(!isDefiniteClause(expr('~Farmer(Mac)')));
+  assert.ok(!isDefiniteClause(expr('(Farmer(f) | Rabbit(r)) ==> Hates(f, r)')));
+  const [lhs, rhs] = parseDefiniteClause(expr('(Farmer(f) & Rabbit(r)) ==> Hates(f, r)'));
+  assert.deepEqual([lhs.map(String), String(rhs)], [['Farmer(f)', 'Rabbit(r)'], 'Hates(f, r)']);
+});
+
+test('plTrue, ttEntails and ttTrue', () => {
+  assert.equal(plTrue(P, {}), null);
+  assert.equal(plTrue(P.or(Q), { P: true }), true);
+  assert.equal(plTrue(expr('(A | B) & (C | D)'), { A: false, B: true, D: true }), true);
+  assert.equal(plTrue(expr('(A | B) & (C | D)'), { A: true, D: false }), null);
+  assert.ok(ttEntails(P.and(Q), Q));
+  assert.ok(!ttEntails(P.or(Q), Q));
+  assert.ok(ttEntails(expr('(P ==> Q) & P'), Q));
+  assert.ok(!ttEntails(expr('(P <=> Q) & ~P'), Q));
+  for (const s of ['P | ~P', '~~P <=> P', '(A ==> B) <=> (~B ==> ~A)', '~(A & B) <=> (~A | ~B)',
+    '(A | (B & C)) <=> ((A | B) & (A | C))']) assert.ok(ttTrue(s), s);
+  assert.ok(!ttTrue('P & Q'));
+  assert.deepEqual(propSymbols(expr('(x & B(z)) ==> Farmer(y) | A')).map(String).sort(), ['A', 'B(z)', 'Farmer(y)']);
+  assert.deepEqual(constantSymbols(expr('(x & B(z)) & Father(John) ==> Farmer(y) | A')).map(String).sort(), ['A', 'John']);
+  assert.deepEqual(predicateSymbols(expr('F(G(x, y), x) ==> P(x)')).map(String).sort(), ['F,2', 'G,2', 'P,1']);
+});
+
+test('conversion to CNF', () => {
+  assert.equal(String(eliminateImplications('A ==> (~B <== C)')), '((~B | ~C) | ~A)');
+  assert.equal(String(eliminateImplications(expr('A ^ B'))), '((A & ~B) | (~A & B))');
+  assert.equal(String(moveNotInwards(expr('~(~(A | ~B) | ~~C)'))), '((A | ~B) & ~C)');
+  assert.equal(String(distributeAndOverOr(expr('(A & B) | C'))), '((A | C) & (B | C))');
+  assert.equal(String(associate('&', [A.and(B), B.or(C), B.and(C)])), '(A & B & (B | C) & B & C)');
+  assert.deepEqual(dissociate('|', [A, B, C.and(D), P.or(Q)]).map(String), ['A', 'B', '(C & D)', 'P', 'Q']);
+  assert.deepEqual(conjuncts(A.or(B)).map(String), ['(A | B)']);
+  assert.deepEqual(disjuncts(A.or(B)).map(String), ['A', 'B']);
+  assert.equal(String(toCnf(wumpusWorldInference().and(expr('~~P12')))),
+    '((~P12 | B11) & (~P21 | B11) & (P12 | P21 | ~B11) & ~B11 & P12)');
+  assert.equal(String(toCnf('A <=> (B & C)')), '((A | ~B | ~C) & (B | ~A) & (C | ~A))');
+  assert.equal(String(toCnf('a | (b & c) | d')), '((b | a | d) & (c | a | d))');
+  assert.equal(String(toCnf('(A <=> ~B) ==> (C | ~D)')),
+    '((B | ~A | C | ~D) & (A | ~A | C | ~D) & (B | ~B | C | ~D) & (A | ~B | C | ~D))');
+});
+
+test('propositional resolution', () => {
+  const w = wumpusKb();
+  assert.ok(plResolution(w, expr('~P11')));
+  assert.ok(plResolution(w, expr('P22 | P31')));
+  assert.ok(!plResolution(new PropKB(expr('(A | B) & (~B | C)')), expr('C')));
+  assert.ok(plResolution(hornClausesKB(), A));
+  assert.ok(!plResolution(hornClausesKB(), P));
+});
+
+test('forward chaining on definite clauses', () => {
+  assert.ok(plFcEntails(hornClausesKB(), Q));
+  const kb = definiteClausesKB();
+  assert.ok(plFcEntails(kb, expr('G')) && plFcEntails(kb, expr('H')));
+  assert.ok(!plFcEntails(kb, expr('I')) && !plFcEntails(kb, expr('J')));
+  assert.deepEqual(kb.ask(expr('G')), {});
+  assert.ok(kb instanceof PropDefiniteKB);
+  assert.throws(() => kb.tell(expr('A | B')));
+});
+
+const bigSat = expr('A & ~B & C & (A | ~D) & (~E | ~D) & (C | ~D) & (~A | ~F) & (E | ~F) & (~D | ~F) & (B | ~C | D) & (A | ~E | F) & (~A | E | D)');
+
+test('DPLL and its helpers', () => {
+  assert.deepEqual(dpllSatisfiable(bigSat), { A: true, B: false, C: true, D: true, E: false, F: false });
+  assert.deepEqual(dpllSatisfiable(expr('A <=> B')), { A: true, B: true });
+  assert.equal(dpllSatisfiable(expr('P & ~P')), false);
+  assert.deepEqual(findPureSymbol([A, B, C], [expr('A | ~B'), expr('~B | ~C'), expr('C | A')]).map(String), ['A', 'true']);
+  assert.deepEqual(findPureSymbol([A, B, C], [expr('~A | B'), expr('~B | ~C'), expr('C | A')]), [null, null]);
+  assert.deepEqual(unitClauseAssign(expr('B | ~A'), { A: true }).map(String), ['B', 'true']);
+  assert.deepEqual(unitClauseAssign(expr('A | B | C'), { A: true }), [null, null]);
+  assert.deepEqual(findUnitClause([expr('A | B | C'), expr('B | ~C'), expr('~A | ~B')], { A: true }).map(String), ['B', 'false']);
+  assert.deepEqual(inspectLiteral(expr('~P')).map(String), ['P', 'false']);
+});
+
+test('DPLL branching heuristics keep it sound', () => {
+  const sat = expr('(A | B | C) & (~A | ~B) & (~B | ~C) & (A | C)');
+  for (const h of [noBranchingHeuristic, moms, momsf, posit, zm, dlis, dlcs, jw, jw2]) {
+    const model = dpllSatisfiable(sat, h);
+    assert.ok(model && plTrue(sat, model), h.name);
+    assert.equal(dpllSatisfiable(expr('P & ~P'), h), false);
+  }
+  // the two-sided Jeroslow-Wang picks B, in two binary clauses, and the sign of its majority
+  assert.deepEqual(jw2([A, B, C], [expr('~B | C'), expr('~B | A'), associate('|', [A, C, D])]).map(String), ['B', 'false']);
+  assert.deepEqual(dlis([A, B], [expr('A | B'), expr('~B'), expr('~B | A'), expr('A')]).map(String), ['A', 'true']);
+});
+
+test('CDCL with two watched literals and restarts', () => {
+  assert.deepEqual(cdclSatisfiable(bigSat), { A: true, B: false, C: true, D: true, E: false, F: false });
+  assert.deepEqual(cdclSatisfiable(expr('A & B & ~C & D')), { A: true, B: true, C: false, D: true });
+  assert.equal(cdclSatisfiable(expr('P & ~P')), false);
+  assert.deepEqual(cdclSatisfiable(expr('A | ~A')), { A: true });
+  assert.equal(cdclSatisfiable(expr('(A | A) & ~A')), false);
+  assert.deepEqual(simplifyClauses([expr('A | A | B'), expr('A | ~A'), expr('~B')]).map(String), ['(A | B)', '~B']);
+  // pigeonhole: 4 pigeons in 3 holes needs learning to refute
+  const ph = [];
+  for (let i = 0; i < 4; i++) ph.push([0, 1, 2].map((h) => `P${i}${h}`).join(' | '));
+  for (let h = 0; h < 3; h++) for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) ph.push(`~P${i}${h} | ~P${j}${h}`);
+  const pigeons = expr(ph.map((c) => `(${c})`).join(' & '));
+  const random3sat = (seed, n, m) => {
+    const rng = mulberry32(seed), cs = [];
+    for (let i = 0; i < m; i++) cs.push('(' + [0, 1, 2].map(() => (rng() < 0.5 ? '~' : '') + 'X' + Math.floor(rng() * n)).join(' | ') + ')');
+    return expr(cs.join(' & '));
+  };
+  for (const strategy of [noRestart, luby, glucose]) {
+    const sat = expr('(A | B | C) & (~A | ~B) & (~B | ~C) & (A | C) & (D | ~A) & (~D | B)');
+    const model = cdclSatisfiable(sat, 0.95, strategy);
+    assert.ok(model && plTrue(sat, model));
+    assert.equal(cdclSatisfiable(pigeons, 0.95, strategy), false);
+    for (let seed = 1; seed <= 5; seed++) {
+      const s = random3sat(seed, 12, 50), m = cdclSatisfiable(s, 0.95, strategy);
+      assert.equal(m !== false, dpllSatisfiable(s) !== false);
+      if (m) assert.ok(plTrue(s, m));
+    }
+  }
+  assert.ok(luby(0, 1, new Array(512), 0) && !luby(0, 3, new Array(512), 0) && luby(0, 3, new Array(1024), 0));
+  assert.ok(glucose(100, 1, new Array(100).fill(10), 500) && !glucose(100, 1, new Array(100).fill(1), 500));
+  // the incremental solver answers under assumptions and keeps what it learnt
+  const s = new SATSolver();
+  const [a, b] = [s.newVar(), s.newVar()];
+  s.addClause([-a, b]);
+  assert.equal(s.solve([a, -b]), null);
+  assert.equal(s.solve([a])[b], 1);
+});
+
+test('WalkSAT', () => {
+  const rng = mulberry32(5);
+  for (const cs of [[expr('A & B'), expr('A & C')], [expr('A | B'), expr('P & Q'), expr('P & B')]]) {
+    const m = WalkSAT(cs, 0.5, 10000, rng);
+    assert.ok(cs.every((c) => plTrue(c, m)));
+  }
+  assert.deepEqual(WalkSAT([expr('A & B'), expr('C | D'), expr('~(D | P)')], 0.5, 10000, rng),
+    { A: true, B: true, C: true, D: false, P: false });
+  assert.equal(WalkSAT([expr('A & ~A')], 0.5, 100, rng), null);
+  assert.equal(WalkSAT([expr('A | B'), expr('~A'), expr('~(B | C)'), expr('C | D'), expr('P | Q')], 0.5, 100, rng), null);
+});
+
+test('map coloring as SAT', () => {
+  const neighbors = { SA: ['WA', 'NT', 'Q', 'NSW', 'V'], WA: ['SA', 'NT'], NT: ['SA', 'WA', 'Q'], Q: ['SA', 'NT', 'NSW'],
+    NSW: ['SA', 'Q', 'V'], V: ['SA', 'NSW'], T: [] };
+  const model = cdclSatisfiable(MapColoringSAT([...'RGB'], 'SA: WA NT Q NSW V; NT: WA Q; NSW: Q V; T: '));
+  const colour = {};
+  for (const r of Object.keys(neighbors)) {
+    const chosen = [...'RGB'].filter((c) => model[`${r}_${c}`]);
+    assert.equal(chosen.length, 1);
+    colour[r] = chosen[0];
+  }
+  assert.ok(Object.keys(neighbors).every((r) => neighbors[r].every((n) => colour[r] !== colour[n])));
+  assert.equal(dpllSatisfiable(MapColoringSAT(['R', 'G'], 'A: B C; B: C; C: ')), false);
+  assert.ok(dpllSatisfiable(MapColoringSAT([...'RGB'], 'A: B C; B: C; C: ')));
+});
+
+test('WumpusKB: percepts and inference at time 0', () => {
+  const kb = new WumpusKB(2);
+  kb.makePerceptSentence(['Stench', 'Breeze'], 0);
+  assert.ok(kb.askIfTrue(perceptStench(0)) && kb.askIfTrue(perceptBreeze(0)) && kb.askIfTrue(perceptGlitter(0).not()));
+  assert.ok(kb.askIfTrue(location(1, 1, 0)));
+  // a stench in [1,1] of a 2x2 cave puts the wumpus in [1,2] or [2,1], not in [2,2]
+  assert.ok(kb.askIfTrue(wumpus(2, 2).not()));
+  assert.ok(!kb.askIfTrue(wumpus(1, 2)));
+  assert.ok(kb.askIfTrue(expr('W(1, 2) | W(2, 1)')));
+  assert.ok(kb.askIfTrue(okToMove(1, 1, 0)));
+});
+
+test('PlanRoute and the plans of the hybrid agent', () => {
+  const agent = new HybridWumpusAgent(2);
+  const all = [[1, 1], [2, 1], [1, 2], [2, 2]];
+  assert.deepEqual(agent.planRoute(new WumpusPosition(1, 1, 'RIGHT'), [[2, 2]], all), ['Forward', 'TurnLeft', 'Forward']);
+  assert.deepEqual(agent.planRoute(new WumpusPosition(1, 1, 'RIGHT'), [], [[1, 1]]), []);
+  const shot = agent.planShot(new WumpusPosition(1, 1, 'RIGHT'), [[2, 2]], all);
+  assert.equal(shot[shot.length - 1], 'Shoot');
+  const p = new PlanRoute(new WumpusPosition(1, 1, 'LEFT'), [[2, 1]], all, 2);
+  assert.deepEqual(p.actions(p.initial), ['TurnLeft', 'TurnRight']);
+});
+
+test('the hybrid wumpus agent brings the gold home in the world of Figure 7.2', () => {
+  const env = new WumpusEnvironment({ size: 4, pits: [[3, 1], [3, 3], [4, 4]], wumpus: [1, 3], gold: [2, 3] });
+  const agent = new HybridWumpusAgent(4);
+  const performance = env.run(agent.program, 60);
+  assert.ok(env.agent.alive && env.agent.climbedOut && env.agent.holding);
+  assert.ok(performance > 900);
+});
+
+test('WumpusEnvironment: percepts, death and the arrow', () => {
+  const env = new WumpusEnvironment({ size: 4, pits: [[3, 1]], wumpus: [1, 3], gold: [4, 4] });
+  assert.deepEqual(env.percept(), []);
+  env.executeAction('Forward');
+  assert.deepEqual(env.percept(), ['Breeze']);
+  env.executeAction('TurnLeft'); env.executeAction('TurnLeft'); env.executeAction('Forward');
+  env.executeAction('TurnRight');
+  env.executeAction('Shoot');
+  assert.deepEqual(env.percept(), ['Scream']);
+  env.executeAction('Forward'); env.executeAction('Forward');
+  assert.ok(env.agent.alive);
+  const env2 = new WumpusEnvironment({ size: 4, pits: [[2, 1]], wumpus: [4, 4], gold: [4, 3] });
+  env2.executeAction('Forward');
+  assert.ok(env2.isDone() && env2.agent.performance === -1001);
+});
+
+test('SATPlan', () => {
+  const t = { A: { Left: 'A', Right: 'B' }, B: { Left: 'A', Right: 'C' }, C: { Left: 'B', Right: 'C' } };
+  assert.equal(satPlan('A', t, 'C', 1), null);
+  assert.deepEqual(satPlan('A', t, 'B', 2), ['Right']);
+  assert.deepEqual(satPlan('C', t, 'A', 2), ['Left', 'Left']);
+  const grid = { '00': { Right: '01', Down: '10' }, '01': { Left: '10', Down: '11' },
+    10: { Right: '10', Up: '10', Left: '10', Down: '10' }, 11: { Left: '10', Up: '01' } };
+  assert.deepEqual(satPlan('00', grid, '11', 4), ['Right', 'Down']);
+});
+
+test('unify and subst', () => {
+  assert.deepEqual(unify(x, x, {}), {});
+  assert.deepEqual(unify(x, 3, {}), { x: 3 });
+  assert.deepEqual(show(unify(expr('x & 4 & y'), expr('6 & y & 4'), {})), { x: '6', y: '4' });
+  assert.deepEqual(show(unify(expr('American(x) & Weapon(B)'), expr('American(A) & Weapon(y)'))), { x: 'A', y: 'B' });
+  assert.deepEqual(show(unify(expr('P(F(x,z), G(u, z))'), expr('P(F(y,a), y)'))), { x: 'G(u, a)', z: 'a', y: 'G(u, a)' });
+  assert.deepEqual(show(unify(expr('P(A, x, F(G(y)))'), expr('P(z, F(z), F(u))'))), { z: 'A', x: 'F(A)', u: 'G(y)' });
+  assert.equal(unify(x, expr('F(x)'), {}), null);
+  assert.equal(unify(expr('P(A)'), expr('P(B)'), {}), null);
+  assert.equal(String(subst({ x: 42, y: 0 }, expr('F(x) + y'))), '(F(42) + 0)');
+  const s = { x: y, y: expr('G(z)') };
+  cascadeSubstitution(s);
+  assert.deepEqual(show(s), { x: 'G(z)', y: 'G(z)' });
+  assert.equal(variables(standardizeVariables(expr('F(a, b, c) & G(c, A, 23)'))).length, 3);
+});
+
+test('unifyMm (Martelli-Montanari)', () => {
+  assert.deepEqual(unifyMm(x, x), {});
+  assert.deepEqual(unifyMm(x, 3), { x: 3 });
+  assert.deepEqual(show(unifyMm(expr('x & 4 & y'), expr('6 & y & 4'))), { x: '6', y: '4' });
+  assert.deepEqual(show(unifyMm(expr('P(F(x,z), G(u, z))'), expr('P(F(y,a), y)'))), { x: 'G(u, a)', z: 'a', y: 'G(u, a)' });
+  assert.deepEqual(show(unifyMm(expr('P(x, A, F(G(y)))'), expr('P(F(z), z, F(u))'))), { x: 'F(A)', z: 'A', u: 'G(y)' });
+  assert.equal(unifyMm(expr('P(0)'), expr('P(1)')), null);
+  assert.equal(unifyMm(x, expr('F(x)')), null);
+  assert.deepEqual(unifyMm(expr('P(x, 1)'), expr('P(0, 1)')), { x: 0 });
+});
+
+const answers = (gen, q) => [...gen].map((a) => Object.fromEntries(variables(q).map((v) => [v.op, String(a[v.op])])))
+  .map((a) => JSON.stringify(a)).sort();
+
+test('backward chaining', () => {
+  const ask = (q, kb = testKb()) => answers(folBcAsk(kb, expr(q)), expr(q));
+  assert.deepEqual(ask('Farmer(x)'), ['{"x":"Mac"}']);
+  assert.deepEqual(ask('Human(x)'), ['{"x":"Mac"}', '{"x":"MrsMac"}']);
+  assert.deepEqual(ask('Rabbit(x)'), ['{"x":"MrsRabbit"}', '{"x":"Pete"}']);
+  assert.deepEqual(ask('Criminal(x)', crimeKb()), ['{"x":"West"}']);
+  const kb = new FolKB(['Farmer(Mac)', 'Rabbit(Pete)', '(Rabbit(r) & Farmer(f)) ==> Hates(f, r)']);
+  kb.tell(expr('Rabbit(Flopsie)'));
+  kb.retract(expr('Rabbit(Pete)'));
+  assert.equal(String(kb.ask(expr('Hates(Mac, x)')).x), 'Flopsie');
+  assert.equal(kb.ask(expr('Wife(Pete, x)')), false);
+});
+
+test('forward chaining', () => {
+  const ask = (q, kb = testKb()) => answers(folFcAsk(kb, expr(q)), expr(q));
+  assert.deepEqual(ask('Criminal(x)', crimeKb()), ['{"x":"West"}']);
+  assert.deepEqual(ask('Enemy(x, America)', crimeKb()), ['{"x":"Nono"}']);
+  assert.deepEqual(ask('Human(x)'), ['{"x":"Mac"}', '{"x":"MrsMac"}']);
+  assert.deepEqual(ask('Rabbit(x)'), ['{"x":"MrsRabbit"}', '{"x":"Pete"}']);
+});
+
+test('compiled Append with a trail (Figure 9.8)', () => {
+  const [p, q] = [new LogicVariable(), new LogicVariable()];
+  assert.deepEqual(appendSolutions(p, q, [1, 2, 3]),
+    [[[], [1, 2, 3], [1, 2, 3]], [[1], [2, 3], [1, 2, 3]], [[1, 2], [3], [1, 2, 3]], [[1, 2, 3], [], [1, 2, 3]]]);
+  assert.deepEqual(appendSolutions([1, 2], [3], new LogicVariable()), [[[1, 2], [3], [1, 2, 3]]]);
+  assert.deepEqual(appendSolutions([1], [2], [1, 3]), []);
+  assert.equal(TRAIL.length, 0);
+  assert.equal(typeof append, 'function');
+});
+
+const cat = ['Animal(F(x)) | Loves(G(x), x)', '~Loves(x, F(x)) | Loves(G(x), x)',
+  '~Loves(y, x) | ~Animal(z) | ~Kills(x, z)', '~Animal(x) | Loves(Jack, x)',
+  'Kills(Jack, Tuna) | Kills(Curiosity, Tuna)', 'Cat(Tuna)', '~Cat(x) | Animal(x)'].map(expr);
+const west = ['~American(x) | ~Weapon(y) | ~Sells(x, y, z) | ~Hostile(z) | Criminal(x)',
+  '~Missile(x) | ~Owns(Nono, x) | Sells(West, x, Nono)', '~Enemy(x, America) | Hostile(x)',
+  '~Missile(x) | Weapon(x)', 'Owns(Nono, M1)', 'Missile(M1)', 'American(West)', 'Enemy(Nono, America)'].map(expr);
+
+test('first-order resolution (Figures 9.11 and 9.12)', () => {
+  assert.ok(folResolution(cat, expr('Kills(Curiosity, Tuna)')));
+  assert.ok(!folResolution(cat, expr('Kills(Jack, Tuna)'), false, 800));
+  assert.ok(folResolution(west, expr('Criminal(West)')) && folResolution(west, expr('Criminal(x)')));
+  assert.ok(!folResolution(west, expr('Criminal(Nono)')));
+});
+
+test('conversion of first-order sentences to CNF', () => {
+  const cnf = folToCnf('ForAll(x, ForAll(y, Animal(y) ==> Loves(x, y)) ==> Exists(y, Loves(y, x)))');
+  const clauses = conjuncts(cnf);
+  assert.equal(clauses.length, 2);
+  const lits = clauses.flatMap(disjuncts);
+  const names = { [lits.find((l) => l.op === 'Animal').args[0].op]: 'F', [lits.find((l) => l.op === 'Loves').args[0].op]: 'G' };
+  const rename = (e) => (e instanceof Expr ? new Expr(names[e.op] || e.op, ...e.args.map(rename)) : e);
+  assert.deepEqual(clauses.map((c) => canonicalClause(rename(c))).sort(),
+    [canonicalClause(expr('Animal(F(x)) | Loves(G(x), x)')), canonicalClause(expr('~Loves(x, F(x)) | Loves(G(x), x)'))].sort());
+  const crown = folToCnf('Exists(x, Crown(x) & OnHead(x, John))');
+  assert.equal(crown.args[0].args[0].args.length, 0);
+  const kb = ['ForAll(x, ForAll(y, Animal(y) ==> Loves(x, y)) ==> Exists(y, Loves(y, x)))',
+    'ForAll(x, Exists(z, Animal(z) & Kills(x, z)) ==> ForAll(y, ~Loves(y, x)))',
+    'ForAll(x, Animal(x) ==> Loves(Jack, x))', 'Kills(Jack, Tuna) | Kills(Curiosity, Tuna)',
+    'Cat(Tuna)', 'ForAll(x, Cat(x) ==> Animal(x))'].flatMap((s) => conjuncts(folToCnf(s)));
+  assert.equal(kb.length, 7);
+  assert.ok(folResolution(kb, expr('Kills(Curiosity, Tuna)')));
+});
+
+test('demodulation and paramodulation (Section 9.5.5)', () => {
+  assert.ok(equal(demodulate(expr('Equal(Father(Father(x)), PaternalGrandfather(x))'), expr('Birthdate(Father(Father(Bella)), 1926)')),
+    expr('Birthdate(PaternalGrandfather(Bella), 1926)')));
+  const results = paramodulate(expr('Equal(F(A, y), y) | R(y)'), expr('P(F(x, B), x) | Q(x)'));
+  assert.ok(results.some((r) => disjuncts(r).map(String).sort().join() === 'P(B, A),Q(A),R(B)'));
+  const kb = [expr('Equal(F(A), B)'), expr('P(F(A))')];
+  assert.ok(!folResolution(kb, expr('P(B)')));
+  assert.ok(folResolution(kb, expr('P(B)'), true));
+});
+
+test('subsumption (Section 9.5.6)', () => {
+  assert.ok(subsumes(expr('P(x)'), expr('P(A)')));
+  assert.ok(subsumes(expr('P(x)'), expr('P(A) | Q(B)')));
+  assert.ok(!subsumes(expr('P(A)'), expr('P(x)')));
+  assert.ok(subsumes(expr('P(x) | Q(x)'), expr('P(A) | Q(A) | R(B)')));
+  assert.ok(!subsumes(expr('P(x) | Q(x)'), expr('P(A) | Q(B)')));
+  assert.ok(!subsumes(expr('P(x)'), expr('~P(A)')));
+  assert.ok(folResolution(cat, expr('Kills(Curiosity, Tuna)'), false, 5000, true));
+  assert.ok(folResolution(west, expr('Criminal(x)'), false, 5000, true));
+  assert.ok(!folResolution(west, expr('Criminal(Nono)'), false, 5000, true));
+  assert.equal(key(1), '#number:1');
+});
