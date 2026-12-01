@@ -1,0 +1,12 @@
+{
+  "name": "aima",
+  "version": "0.1.0",
+  "description": "JavaScript code for the book Artificial Intelligence: A Modern Approach",
+  "type": "module",
+  "main": "aima/index.js",
+  "scripts": {
+    "test": "node --test aima/test/"
+  },
+  "license": "MIT",
+  "repository": "github:aimacode/aima-javascript"
+}
