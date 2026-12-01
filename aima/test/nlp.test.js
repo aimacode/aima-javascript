@@ -174,3 +174,20 @@ test('Parsing-As-Search: A* and beam search recognize sentences', () => {
   assert.equal(astarSearchParsing(['the', 'is', 'wupus', 'smelly'], E0), false);
   assert.equal(beamSearchParsing(['the', 'is', 'wupus', 'smelly'], E0), false);
 });
+
+test('edge cases: empty text, one word, the empty string in grammars', () => {
+  assert.deepEqual(words(''), []);
+  assert.equal(canonicalize('  '), '');
+  assert.deepEqual(bigrams('a'), []);
+  assert.equal(rot13(rot13('Hello')), 'Hello');
+  assert.equal(shiftEncode('abc', 0), 'abc');
+  const [seg] = viterbiSegment('', new UnigramWordModel(words('a b')));
+  assert.deepEqual(seg, []);
+  assert.deepEqual(Rules({ A: 'B | ' }), { A: [['B'], []] });
+  const g = new Grammar('eps', Rules({ S: 'A B', B: ' | C' }), Lexicon({ A: 'a', C: 'c' }));
+  assert.equal(new Chart(g).parses('a').length, 1);
+  assert.equal(new Chart(g).parses('a c').length, 1);
+  assert.equal(new Chart(g).parses('c').length, 0);
+  assert.equal(new Chart(E_).parses('table').length, 0);
+  assert.equal(CYKParse([], E_Prob_Chomsky).size, 0);
+});

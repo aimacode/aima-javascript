@@ -401,3 +401,24 @@ test('Baum-Welch never decreases the likelihood of the umbrella sequence', () =>
   assert.ok(close(learned.prior[0] + learned.prior[1], 1, 1e-9));
   [0, 1].forEach((i) => assert.ok(close(learned.sensorModel[0][i] + learned.sensorModel[1][i], 1, 1e-9)));
 });
+
+test('edge cases: a single example, one class, ties and empty counts', () => {
+  const one = new DataSet({ examples: [[1, 0, 'yes']] });
+  assert.equal(DecisionTreeLearner(one).predict([1, 0]), 'yes');
+  assert.equal(PluralityLearner(one)([0, 1]), 'yes');
+  assert.equal(NearestNeighborLearner(one, 1)([5, 5]), 'yes');
+  const same = new DataSet({ examples: [[0, 'a'], [1, 'a'], [2, 'a']] });
+  assert.equal(DecisionTreeLearner(same).predict([7]), 'a');
+  assert.equal(informationContent([]), 0);
+  assert.equal(informationContent([5]), 0);
+  assert.equal(informationContent([0, 3]), 0);
+  assert.equal(informationContent([2, 2]), 1);
+  const d = new CountingProbDist();
+  assert.equal(d.count('x'), 0);
+  assert.deepEqual(d.top(3), []);
+  const s = new CountingProbDist(['a'], 1);
+  assert.equal(s.get('a'), 1);
+  assert.equal(weightedMode(['a', 'b'], [1, 1]), 'a');
+  assert.equal(euclideanDistance([], []), 0);
+  assert.deepEqual(weightedReplicate(['a'], [1], 3), ['a', 'a', 'a']);
+});
