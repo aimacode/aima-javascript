@@ -1241,10 +1241,11 @@ export function NaiveBayesLearner(dataset, continuous = true, simple = false) {
   return continuous ? NaiveBayesContinuous(dataset) : NaiveBayesDiscrete(dataset);
 }
 
-/** Naive Bayes over a Map from [className, classProbability] to a CountingProbDist of the features. */
+/** Naive Bayes over a Map from [className, classProbability] to a CountingProbDist of the features;
+ * the probabilities are summed as logarithms, so that a long example does not underflow to 0. */
 export function NaiveBayesSimple(distribution) {
   const classes = [...distribution.entries()].map(([[name, p], dist]) => ({ name, p, dist }));
-  return (example) => argmax(classes, (c) => [...example].reduce((s, a) => s * c.dist.get(a), c.p)).name;
+  return (example) => argmax(classes, (c) => [...example].reduce((s, a) => s + Math.log(c.dist.get(a)), Math.log(c.p))).name;
 }
 
 /** Naive Bayes with discrete attributes: count each value of each input given the target value. */

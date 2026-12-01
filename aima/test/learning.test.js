@@ -333,6 +333,8 @@ test('Naive-Bayes: discrete, continuous and simple', () => {
   assert.equal(nbs('aab'), 'First');
   assert.equal(nbs(['b', 'b']), 'Second');
   assert.equal(nbs('ccbcc'), 'Third');
+  // a product of 2000 probabilities underflows to 0 for every class; the sum of logarithms does not
+  assert.equal(nbs('c'.repeat(2000)), 'Third');
 });
 
 test('Gaussian-Naive-Bayes: densities and priors', () => {

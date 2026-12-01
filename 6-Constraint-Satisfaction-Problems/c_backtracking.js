@@ -1,7 +1,11 @@
-//Function to clone a object
-function cloneObject(obj) {
-  return JSON.parse(JSON.stringify(obj));
-}
+import { CSP, parseNeighbors, differentValuesConstraint } from '../aima/csp.js';
+import { shuffleArray, traceBacktracking } from './backtracking.js';
+
+const colorNames = {
+  'r': 'Red',
+  'g': 'Green',
+  'b': 'Blue'
+};
 
 class SmallAustraliMap {
   constructor(selector, h, w) {
@@ -21,11 +25,6 @@ class SmallAustraliMap {
       ['V', '#V', 1 / 2.45, 1 / 2.45],
       ['T', '#T', 1 / 2.20, 1 / 2]
     ];
-    this.map.colors = {
-      'r': 'Red',
-      'g': 'Green',
-      'b': 'Blue'
-    };
     this.map.init(problem);
     this.hidePalette();
     this.removeClick();
@@ -45,9 +44,10 @@ class SmallAustraliMap {
   }
 
   updateAssignment(variable, value) {
-      this.selector.select('.assigned-value').text(`Assigned ${this.map.colors[value]} to ${variable}`);
-    }
-    //Palette is unnecessary for the small maps
+    this.selector.select('.assigned-value').text(`Assigned ${colorNames[value]} to ${variable}`);
+  }
+
+  //Palette is unnecessary for the small maps
   hidePalette() {
     this.selector.select('.palette').remove();
   }
@@ -61,18 +61,7 @@ class SmallAustraliMap {
       this.selector.select(`#${state}`).style('stroke', 'black').style('stroke-width', '2px');
     }
   }
-
-  showInconsistentStatus() {
-    let textElement = this.selector.select('.status text').attr('fill', 'red').text('');
-    textElement.append('tspan').text('Impossible to')
-      .attr('dy', 0)
-      .attr('dx', 0)
-    textElement.append('tspan').text('make assignment')
-      .attr('dy', 20)
-      .attr('x', 0);
-  }
 }
-
 
 class BacktrackingDiagram {
   constructor(selector, h, w) {
@@ -81,23 +70,24 @@ class BacktrackingDiagram {
     this.w = w;
   }
 
-  init(svgElement, problem) {
-    this.problem = problem;
+  init(svgElement, heuristics) {
     this.svgElement = svgElement;
-    this.backtracker = new BackTrackingAlgorithm(this.problem);
-    this.maps = [];
-    this.mapElements = [];
-    this.updateStepsCounter();
-    //Heuristics are
-    let heuristics = {
-      'mrv': false,
-      'degree': false,
-      'lcv': false
-    };
-    //Run the algorithm and record frames
-    this.recordFrames(heuristics);
-    this.addAssignmentTable(this.backtracker.variables);
-    //Create AnimationController
+    //Map coloring of Australia; the order of the variables and of the colors
+    //is random, so that restarts show different searches when ties are possible
+    const neighbors = parseNeighbors('SA: WA NT Q NSW V; NT: WA Q; NSW: Q V; T: ');
+    const variables = shuffleArray(Object.keys(neighbors));
+    let domains = {};
+    for (const v of variables) {
+      domains[v] = shuffleArray(Object.keys(colorNames));
+    }
+    const csp = new CSP(variables, domains, neighbors, differentValuesConstraint);
+    this.frames = traceBacktracking(csp, heuristics);
+    //The small maps draw the assignment through the problem of the map coloring diagram
+    this.problem = new mapColoringProblem(variables, domains, neighbors,
+      (A, a, B, b) => a == 'nc' || b == 'nc' || a != b);
+    this.variables = variables;
+    this.selector.select('.total').text(this.frames[this.frames.length - 1].assignments);
+    this.addAssignmentTable();
     let ac = new AnimationController({
       selector: '#backtrackingAC',
       min: 0,
@@ -116,181 +106,94 @@ class BacktrackingDiagram {
     let map = new SmallAustraliMap(mapElement, this.h, this.w);
     this.problem.assignment = assignment;
     map.init(this.problem);
-
-    this.maps.push(map);
-    this.mapElements.push(mapElement);
+    return map;
   }
 
-  addAssignmentTable(assignmentOrder) {
-    //Remove Previous table
+  addAssignmentTable() {
     this.selector.select('.assign-table').html('');
-    let data = assignmentOrder;
-    let colors = [
-      ['Red', 'r'],
-      ['Blue', 'b'],
-      ['Green', 'g']
-    ];
     let table = this.selector.select('.assign-table')
       .append('table')
       .attr('class', 'assignment-table');
-    let thead = table.append('thead');
-    let tbody = table.append('tbody');
-    this.tableHeading = thead.append('tr').selectAll('th')
-      .data(assignmentOrder)
+    this.tableHeading = table.append('thead').append('tr').selectAll('th')
+      .data(this.variables)
       .enter()
       .append('th')
       .style('width', '160px')
       .text(d => d);
-    let rows = tbody.selectAll('tr')
-      .data(colors)
+    let rows = table.append('tbody').selectAll('tr')
+      .data(Object.keys(colorNames))
       .enter()
       .append('tr');
     this.tableCells = rows.selectAll('td')
-      .data((row) => {
-        return data.map((assignment) => {
-          return {
-            variable: assignment,
-            value: row[1],
-            color: row[0],
-            isDomain: this.problem.isInDomain(assignment, row[1])
-          }
-        })
-      })
+      .data(value => this.variables.map(variable => ({
+        variable: variable,
+        value: value
+      })))
       .enter()
-      .append('td')
-      .text(d => d.color);
+      .append('td');
   }
 
-  updateAssignmentTable(assignment, inferredDomain, lastAssignment) {
-    this.tableCells.classed('assigned-cell', d => {
-        return (assignment[d.variable] == d.value);
-      })
-      .text(d => {
-        if (inferredDomain[d.variable].includes(d.value)) {
-          return d.color;
-        } else {
-          return '';
-        }
-      });
-    this.tableCells.style('background-color', d => {
-      if (inferredDomain[d.variable].length == 0) {
-        return 'hsla(7, 100%, 80%, 1)'
-      } else {
-        return null;
-      }
-    })
-    this.tableHeading
-      .filter(d => d == lastAssignment)
-      .style('background-color', 'hsl(44, 100%, 50%)')
-      .transition()
-      .duration(800)
-      .style('background-color', null)
-  }
-
-  updateStepsCounter(steps) {
-    this.selector.select('.counter').html(steps);
-  }
-
-  recordFrames(heuristics) {
-    this.frames = [];
-    this.depth = 0;
-    this.iterator = this.backtracker.backtrack(this.depth, heuristics);
-    this.steps = 0;
-    this.assignmentOrder = [];
-    this.frames.push({
-      depth: this.depth,
-      assignment: [],
-      inferedDomains: this.problem.domains,
-      steps: this.steps,
-      assignmentOrder: this.assignmentOrder.slice()
-    });
-    while (true) {
-      let next = this.iterator.next();
-      if (next.done) {
-        break;
-      }
-      this.steps++;
-      if (next.value.finished) {
-        if (next.value.success) {
-          break;
-        } else {
-          if (next.value.backtrack) {
-            this.depth--;
-            this.assignmentOrder.pop();
-            this.frames.push({
-              depth: this.depth,
-              steps: this.steps,
-              inferedDomains: cloneObject(next.value.inferedDomains),
-              assignment: this.problem.getAssignments(),
-              assignmentOrder: this.assignmentOrder.slice(),
-              backtrack: true
-            });
-          } else {
-            this.steps--;
-          }
-          continue;
-        }
-      }
-      let currentAssignment = {
-        variable: next.value.variable,
-        value: next.value.value
-      }
-      if (this.depth < next.value.depth) {
-        this.depth++;
-      } else {
-        this.assignmentOrder.pop();
-      }
-      this.assignmentOrder.push(currentAssignment);
-      this.frames.push({
-        depth: this.depth,
-        steps: this.steps,
-        inferedDomains: cloneObject(next.value.inferedDomains),
-        assignment: this.problem.getAssignments(),
-        assignmentOrder: this.assignmentOrder.slice()
-      });
+  updateAssignmentTable(frame) {
+    let assignment = {};
+    for (const [variable, value] of frame.assignment) {
+      assignment[variable] = value;
     }
+    this.tableCells
+      .classed('assigned-cell', d => assignment[d.variable] == d.value)
+      .text(d => frame.domains[d.variable].includes(d.value) ? colorNames[d.value] : '')
+      .style('background-color', d => frame.domains[d.variable].length == 0 ? 'hsla(7, 100%, 80%, 1)' : null);
+    this.tableHeading
+      .style('background-color', null)
+      .filter(d => d == frame.variable)
+      .style('background-color', 'hsl(44, 100%, 50%)');
+  }
+
+  message(frame) {
+    if (frame.solved) {
+      return `Solution found with ${frame.assignments} assignments.`;
+    }
+    if (frame.backtrack) {
+      return `No value left for ${frame.variable}: go back and try the next value of the previous variable.`;
+    }
+    if (frame.variable === undefined) {
+      return 'No variable is assigned yet.';
+    }
+    let text = `Assigned ${colorNames[frame.value]} to ${frame.variable}.`;
+    if (frame.wipeout) {
+      let empty = this.variables.filter(v => frame.domains[v].length == 0);
+      text += ` Forward checking leaves no value for ${empty.join(', ')}: try the next value.`;
+    }
+    return text;
   }
 
   //Given a frame, load it into the diagram.
   loadFrame(frameIndex) {
     let frame = this.frames[frameIndex];
     this.selector.selectAll('.map').remove();
-    this.maps = [];
-    this.mapElements = [];
-    let totalMaps = frame.depth + 1;
-    //Empty the assignment
     let assignment = {};
-    for (let i = 0; i < this.problem.variables.length; i++) {
-      assignment[this.problem.variables[i]] = this.problem.noAssignment;
+    for (const v of this.variables) {
+      assignment[v] = this.problem.noAssignment;
     }
-    for (let i = 0; i < totalMaps; i++) {
-      this.addNewMap(assignment);
-      if (frame.assignmentOrder.length > 0) {
-        let variable = frame.assignmentOrder[i].variable;
-        let value = frame.assignmentOrder[i].value;
-        assignment[variable] = value;
-        this.maps[i].updateAssignment(variable, value);
+    //One map for each level of the search tree
+    let map = this.addNewMap(assignment);
+    map.color(assignment);
+    for (let i = 0; i < frame.assignment.length; i++) {
+      if (i > 0) {
+        map = this.addNewMap(assignment);
       }
-      this.maps[i].color(assignment);
+      let [variable, value] = frame.assignment[i];
+      assignment[variable] = value;
+      map.updateAssignment(variable, value);
+      map.color(assignment);
     }
-    this.updateStepsCounter(frame.steps);
-    let lastAssignment = '';
-    if (frame.assignmentOrder.length > 0) {
-      lastAssignment = frame.assignmentOrder[frame.assignmentOrder.length - 1].variable;
+    if (!frame.backtrack) {
+      map.highlightState(frame.variable);
     }
-    this.updateAssignmentTable(frame.assignment, frame.inferedDomains, lastAssignment);
-    this.maps[this.maps.length - 1].highlightState(lastAssignment);
-
-    //See if next assignment is backtracking
-
-    //Check if a next frame exists
-    if (frameIndex < this.frames.length - 1) {
-      let nextFrame = this.frames[frameIndex + 1];
-      // Check if next frame is backtrack frame
-      if (nextFrame.backtrack) {
-        this.maps[this.maps.length - 1].showInconsistentStatus('Impossible to make assignment');
-      }
-    }
+    this.selector.select('.counter').text(frame.assignments);
+    this.selector.select('.message')
+      .style('color', frame.solved ? 'green' : (frame.backtrack || frame.wipeout) ? 'red' : null)
+      .text(this.message(frame));
+    this.updateAssignmentTable(frame);
   }
 }
 
@@ -300,39 +203,16 @@ $(document).ready(function() {
   function init() {
     //Load external SVG async
     d3.xml('../third-party/australia.svg', (xml) => {
-      let svgElement = xml.documentElement;
-      //Map Coloring Problem for Australia
-      var australiaMapColoringProblem = new mapColoringProblem(
-        ["WA", "NT", "Q", "SA", "NSW", "V", "T"], {
-          "WA": ["r", "g", "b"],
-          "NT": ["g", "r", "b"],
-          "Q": ["b", "g", "r"],
-          "SA": ["b", "g", "r"],
-          "NSW": ["r", "g", "b"],
-          "V": ["r", "g", "b"],
-          "T": ["r", "g", "b"]
-        }, {
-          "WA": ["NT", "SA"],
-          "NT": ["WA", "SA", "Q"],
-          "SA": ["WA", "NT", "Q", "NSW", "V"],
-          "Q": ["NT", "SA", "NSW"],
-          "NSW": ["Q", "SA", "V"],
-          "V": ["SA", "NSW"],
-          "T": []
-        },
-        function(A, a, B, b) {
-          //If no color
-          if (a == 'nc' || b == 'nc') {
-            return true;
-          }
-          return a != b;
-        });
-      australiaMapColoringProblem.emptyAssignment();
-      backtrackingDiagram.init(svgElement, australiaMapColoringProblem);
-      d3.selectAll('#mrvOption, #degreeOption, #lcvOption, #fcOption, #macOption').on('change', init)
-    })
+      backtrackingDiagram.init(xml.documentElement, {
+        mrv: d3.select('#mrvOption').property('checked'),
+        degree: d3.select('#degreeOption').property('checked'),
+        lcv: d3.select('#lcvOption').property('checked'),
+        fc: d3.select('#fcOption').property('checked')
+      });
+    });
   }
 
-  init();
+  d3.selectAll('#mrvOption, #degreeOption, #lcvOption, #fcOption').on('change', init);
   $('#backtracking .restart-button').click(init);
+  init();
 });

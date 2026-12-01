@@ -11,6 +11,9 @@ import { CountingProbDist } from './learning.js';
 /** The words of a text: lowercase runs of letters and digits. */
 export function words(text) { return text.toLowerCase().match(/[a-z0-9]+/g) ?? []; }
 
+/** The words of a text in any alphabet: lowercase runs of letters, accented ones included. */
+export function unicodeWords(text) { return text.toLowerCase().match(/\p{L}+/gu) ?? []; }
+
 /** A canonical text: the words separated by single blanks. */
 export function canonicalize(text) { return words(text).join(' '); }
 

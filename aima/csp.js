@@ -350,10 +350,31 @@ export function mrv(assignment, csp, rng = Math.random) {
     (v) => numLegalValues(csp, v, assignment), rng);
 }
 
-/** How many values are still legal for var. */
+/** [Section 6.3.1] Degree heuristic: the unassigned variable with the most unassigned neighbors
+ * (ties broken at random). */
+export function degree(assignment, csp, rng = Math.random) {
+  return argminRandomTie(csp.variables.filter((v) => !has(assignment, v)),
+    (v) => -numUnassignedNeighbors(csp, v, assignment), rng);
+}
+
+/** [Section 6.3.1] Minimum-remaining-values with the degree heuristic as tie-breaker. */
+export function mrvDegree(assignment, csp, rng = Math.random) {
+  const legal = new Map(csp.variables.filter((v) => !has(assignment, v))
+    .map((v) => [v, numLegalValues(csp, v, assignment)]));
+  const fewest = Math.min(...legal.values());
+  return argminRandomTie([...legal.keys()].filter((v) => legal.get(v) === fewest),
+    (v) => -numUnassignedNeighbors(csp, v, assignment), rng);
+}
+
+/** How many neighbors of var are still unassigned. */
+export function numUnassignedNeighbors(csp, v, assignment) {
+  return csp.neighbors[v].filter((B) => !has(assignment, B)).length;
+}
+
+/** How many values are still legal for var: not pruned, and consistent with the assignment (without
+ * inference the search prunes nothing, so the domain alone would count values already ruled out). */
 export function numLegalValues(csp, v, assignment) {
-  if (csp.currDomains) return csp.currDomains[v].length;
-  return [...csp.domains[v]].filter((val) => csp.nconflicts(v, val, assignment) === 0).length;
+  return [...csp.choices(v)].filter((val) => csp.nconflicts(v, val, assignment) === 0).length;
 }
 
 /** The default value order: the values left in the domain. */
