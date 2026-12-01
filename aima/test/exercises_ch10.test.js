@@ -138,3 +138,36 @@ test('ch10_ex11: literals missing from the levelled-off graph are unreachable, l
     }
   }
 });
+
+// 10-Classical-Planning/ex_5
+test('ch10_ex5: Shakey puts Box2 in Room2', () => {
+  const rooms = ['Room1', 'Room2', 'Room3', 'Room4'];
+  const shakey = () => new PlanningProblem(['At(Shakey, Room3)', 'On(Shakey, Floor)', 'At(Box1, Room1)', 'At(Box2, Room1)',
+    'At(Box3, Room4)', 'Box(Box1)', 'Box(Box2)', 'Box(Box3)', 'Switch(S2, Room2)',
+    ...rooms.flatMap((r) => [`Connected(${r}, Corridor)`, `Connected(Corridor, ${r})`])].join(' & '), 'At(Box2, Room2)', [
+    new Action('Go(x, y)', 'At(Shakey, x) & Connected(x, y) & On(Shakey, Floor)', 'At(Shakey, y) & ~At(Shakey, x)'),
+    new Action('Push(b, x, y)', 'At(Shakey, x) & At(b, x) & Box(b) & Connected(x, y) & On(Shakey, Floor)',
+      'At(b, y) & At(Shakey, y) & ~At(b, x) & ~At(Shakey, x)'),
+    new Action('ClimbUp(b, x)', 'At(Shakey, x) & At(b, x) & Box(b) & On(Shakey, Floor)', 'On(Shakey, b) & ~On(Shakey, Floor)'),
+    new Action('ClimbDown(b)', 'On(Shakey, b) & Box(b)', 'On(Shakey, Floor) & ~On(Shakey, b)'),
+    new Action('TurnOn(s, b, x)', 'On(Shakey, b) & Box(b) & At(b, x) & Switch(s, x)', 'LightOn(s)')]);
+  // breadth-first forward search over the ground actions
+  const fp = new ForwardPlan(shakey()), seen = new Set();
+  let frontier = [[fp.initial, []]], plan = null;
+  while (frontier.length && !plan) {
+    const next = [];
+    for (const [s, p] of frontier) {
+      if (fp.goalTest(s)) { plan = p; break; }
+      const k = [...s].sort().join('&');
+      if (seen.has(k)) continue;
+      seen.add(k);
+      for (const a of fp.actions(s)) next.push([fp.result(s, a), [...p, a]]);
+    }
+    frontier = next;
+  }
+  assert.ok(plan);
+  const p = shakey();
+  for (const a of plan) p.act(String(a));
+  assert.ok(p.goalTest());
+  assert.equal(plan.length, 4);
+});

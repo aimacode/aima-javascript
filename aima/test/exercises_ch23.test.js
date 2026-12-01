@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Rules, Lexicon, Grammar, ProbRules, ProbLexicon, ProbGrammar, Chart, CYKParse } from '../nlp.js';
+import { expr, FolKB, folBcAsk } from '../logic.js';
 
 const close = (a, b, tol = 1e-12) => assert.ok(Math.abs(a - b) <= tol, `${a} != ${b}`);
 
@@ -140,4 +141,24 @@ test('ch23_ex15: article-noun agreement: "agents" and "an agent" are NPs, "agent
     Lexicon({ NounSg: 'agent', NounPl: 'agents', ArticleSg: 'a | an', ArticleAny: 'the' }));
   const np = (s) => new Chart(g).parses(s, 'NP').length > 0;
   assert.deepEqual(['agents', 'an agent', 'agent', 'an agents', 'the agent', 'the agents'].map(np), [true, true, false, false, true, true]);
+});
+
+// 23-Natural-Language-For-Communication/ex_14
+test('ch23_ex14: an augmented grammar, as definite clauses, accepts exactly a^n b^n c^n', () => {
+  // As(n, s0, s) holds when s0 starts with n a's followed by s, n in successor notation
+  const kb = new FolKB(['(As(n, s0, s1) & Bs(n, s1, s2) & Cs(n, s2, s)) ==> S(s0, s)',
+    ...['A', 'B', 'C'].flatMap((x) => [`${x}s(Succ(Zero), Cons(T${x}, r), r)`, `${x}s(n, r0, r) ==> ${x}s(Succ(n), Cons(T${x}, r0), r)`])]);
+  const accepts = (s) => !folBcAsk(kb, expr(`S(${[...s].reduceRight((t, c) => `Cons(T${c.toUpperCase()}, ${t})`, 'Nil')}, Nil)`)).next().done;
+  const all = (n) => (n === 0 ? [''] : all(n - 1).flatMap((s) => ['a', 'b', 'c'].map((c) => s + c)));
+  for (let n = 1; n <= 5; n++) {
+    for (const s of all(n)) {
+      const k = n / 3;
+      assert.equal(accepts(s), n % 3 === 0 && s === 'a'.repeat(k) + 'b'.repeat(k) + 'c'.repeat(k), s);
+    }
+  }
+  for (const k of [3, 4, 5]) {
+    assert.ok(accepts('a'.repeat(k) + 'b'.repeat(k) + 'c'.repeat(k)));
+    assert.ok(!accepts('a'.repeat(k + 1) + 'b'.repeat(k - 1) + 'c'.repeat(k)));
+    assert.ok(!accepts('a'.repeat(k) + 'c'.repeat(k) + 'b'.repeat(k)));
+  }
 });
