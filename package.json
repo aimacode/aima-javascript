@@ -5,7 +5,7 @@
   "type": "module",
   "main": "aima/index.js",
   "scripts": {
-    "test": "node --test aima/test/"
+    "test": "node --test aima/test/*.test.js"
   },
   "license": "MIT",
   "repository": "github:aimacode/aima-javascript"
