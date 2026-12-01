@@ -42,11 +42,15 @@ function search(weight) {
   return { expanded, goal };
 }
 
+const SCALE = 2;
+
 function draw(canvas, result, count, fMax) {
   const ctx = canvas.getContext('2d');
+  // the canvas has SCALE pixels per unit, so that it stays sharp when shown larger
+  ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
   const px = (x) => x * CELL, py = (y) => (HEIGHT - 1 - y) * CELL;
   ctx.fillStyle = colors.empty;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillRect(0, 0, WIDTH * CELL, HEIGHT * CELL);
   ctx.fillStyle = colors.wall;
   for (const [x, y] of WALLS) ctx.fillRect(px(x), py(y), CELL, CELL);
   const band = new Map();
@@ -84,8 +88,8 @@ function draw(canvas, result, count, fMax) {
 
 $(document).ready(function() {
   const canvas = document.getElementById('aStarHeuristicsCanvas');
-  canvas.width = WIDTH * CELL;
-  canvas.height = HEIGHT * CELL;
+  canvas.width = WIDTH * CELL * SCALE;
+  canvas.height = HEIGHT * CELL * SCALE;
   // The cost of a shortest path, found with the admissible Manhattan distance
   const shortest = search(1).goal.pathCost;
 
