@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   Expr, expr, unify, subst, equal, conjuncts, disjuncts, negateLiteral, FolKB, folFcAsk, folBcAsk, crimeKb, folToCnf,
   folResolution, folResolvents, canonicalClause, demodulate, parseDefiniteClause, standardizeVariables, isVariable,
-  subsumes,
+  subsumes, fullSubst, d,
 } from '../logic.js';
 
 // unify the pair; when it succeeds the substitution makes the two sentences identical
@@ -16,6 +16,9 @@ function mgu(a, b) {
   return theta;
 }
 
+// The bindings of theta, each applied until nothing changes, as strings
+const bindings = (theta) => Object.fromEntries(Object.keys(theta).map((v) => [v, String(fullSubst(theta, theta[v]))]));
+
 // 9-Inference-In-First-Order-Logic/ex_4
 test('ch09_ex4: most general unifiers, and the pair that fails', () => {
   assert.deepEqual(Object.fromEntries(Object.entries(mgu('P(A, B, B)', 'P(x, y, z)')).map(([k, v]) => [k, String(v)])),
@@ -23,6 +26,8 @@ test('ch09_ex4: most general unifiers, and the pair that fails', () => {
   assert.equal(mgu('Q(y, G(A, B))', 'Q(G(x, x), y)'), null);
   assert.notEqual(mgu('Older(Father(y), y)', 'Older(Father(x), John)'), null);
   assert.equal(mgu('Knows(Father(y), y)', 'Knows(x, x)'), null);
+  // as in the community answer
+  assert.deepEqual(bindings(mgu('Older(Father(y), y)', 'Older(Father(x), John)')), { x: 'John', y: 'John' });
 });
 
 // 9-Inference-In-First-Order-Logic/ex_5
@@ -32,6 +37,9 @@ test('ch09_ex5: most general unifiers, second version', () => {
   assert.equal(mgu('Q(y, G(A, B))', 'Q(G(x, x), y)'), null);
   assert.notEqual(mgu('Older(Father(y), y)', 'Older(Father(x), Jerry)'), null);
   assert.equal(mgu('Knows(Father(y), y)', 'Knows(x, x)'), null);
+  // as in the community answer: the most general unifiers
+  assert.deepEqual(bindings(mgu('P(A, A, B)', 'P(x, y, z)')), { x: 'A', y: 'A', z: 'B' });
+  assert.deepEqual(bindings(mgu('Older(Father(y), y)', 'Older(Father(x), Jerry)')), { x: 'Jerry', y: 'Jerry' });
 });
 
 // A FolKB whose backward chaining gives up after a number of rule fetches
@@ -49,6 +57,16 @@ test('ch09_ex9: forward chaining infers P(B) and never Q(A); backward chaining o
   assert.ok([...folFcAsk(new FolKB(clauses), expr('P(B)'))].length > 0);
   assert.equal([...folFcAsk(new FolKB(clauses), expr('Q(A)'))].length, 0);
   assert.throws(() => folBcAsk(new BoundedKB(clauses, 40), expr('P(B)')).next(), /bound exceeded/);
+  // as in the community answer: FC stops with these facts
+  const forward = new FolKB(clauses);
+  [...folFcAsk(forward, expr('P(B)'))];
+  [...folFcAsk(forward, expr('Q(A)'))];
+  assert.deepEqual(forward.clauses.filter((c) => c.op !== '==>').map(String).sort(), ['P(A)', 'P(B)', 'P(F(B))', 'Q(B)']);
+  // depth-first backward chaining keeps rewriting P(B) into P(F(B)), P(F(F(B))), ...
+  const goals = [];
+  class Recording extends BoundedKB { fetchRulesForGoal(goal) { goals.push(String(goal)); return super.fetchRulesForGoal(goal); } }
+  assert.throws(() => folBcAsk(new Recording(clauses, 50), expr('P(B)')).next(), /bound exceeded/);
+  assert.equal(goals[3], 'P(F(F(F(B))))');
 });
 
 // 9-Inference-In-First-Order-Logic/ex_17
@@ -58,6 +76,13 @@ test('ch09_ex17: backward and forward chaining prove Criminal(West)', () => {
   const fc = [...folFcAsk(crimeKb(), q)].map((t) => String(subst(t, q)));
   assert.deepEqual([...new Set(bc)], ['Criminal(West)']);
   assert.deepEqual([...new Set(fc)], ['Criminal(West)']);
+  // as in the community answer: the first of the nonempty values of goals, in order (the goals whose
+  // rules backward chaining fetches, after the query; v_n are standardized variables)
+  const fetched = [];
+  class Recording extends FolKB { fetchRulesForGoal(goal) { fetched.push(String(goal).replace(/v_\d+/g, '_')); return this.clauses; } }
+  folBcAsk(new Recording(crimeKb().clauses), q).next();
+  assert.deepEqual(fetched, ['Criminal(x)', 'American(x)', 'Weapon(_)', 'Missile(_)', 'Sells(West, M1, _)', 'Missile(M1)',
+    'Owns(Nono, M1)', 'Hostile(Nono)', 'Enemy(Nono, America)']);
 });
 
 const member = () => new FolKB(['P(x, Cons(x, y))', 'P(x, z) ==> P(x, Cons(y, z))']);
@@ -75,6 +100,8 @@ function values(query) {
 
 // 9-Inference-In-First-Order-Logic/ex_18
 test('ch09_ex18: member over Cons lists: P(a, [2,1,3]) and P(2, [1,a,3])', () => {
+  // as in the community answer: the solutions in order, and none for the empty list
+  assert.deepEqual(values('P(a, Nil)'), []);
   assert.deepEqual(values(`P(a, ${list([2, 1, 3])})`), ['2', '1', '3']);
   const q = expr(`P(2, ${list([1, 'a', 3])})`), answers = [...folBcAsk(member(), q)];
   assert.equal(answers.length, 1);
@@ -83,7 +110,11 @@ test('ch09_ex18: member over Cons lists: P(a, [2,1,3]) and P(2, [1,a,3])', () =>
 
 // 9-Inference-In-First-Order-Logic/ex_19
 test('ch09_ex19: member over Cons lists: P(a, [1,2,3]) and P(2, [1,a,3])', () => {
+  // as in the community answer: the solutions in order, and none for the empty list
+  assert.deepEqual(values('P(a, Nil)'), []);
   assert.deepEqual(values(`P(a, ${list([1, 2, 3])})`), ['1', '2', '3']);
+  const answers = [...folBcAsk(member(), expr(`P(2, ${list([1, 'a', 3])})`))];
+  assert.deepEqual(answers.map((t) => String(fullSubst(t, expr('a')))), ['2']);
   assert.equal([...folBcAsk(member(), expr(`P(4, ${list([1, 2, 3])})`))].length, 0);
 });
 
@@ -100,13 +131,26 @@ test('ch09_ex24: the barber sentence is inconsistent', () => {
   const clauses = clausesOf('Exists(p, ForAll(q, S(p, q) <=> ~S(q, q)))');
   assert.ok(clauses.length >= 2);
   assert.ok(refute(clauses));
+  // as in the community answer: S(P, q) | S(q, q) and ~S(P, q) | ~S(q, q), with P the Skolem constant
+  assert.equal(clauses.length, 2);
+  const P = clauses[0].args[0].args[0];
+  assert.deepEqual(clauses.map(canonicalClause).sort(), [new Expr('|', new Expr('S', P, expr('q')), expr('S(q, q)')),
+    new Expr('|', new Expr('~', new Expr('S', P, expr('q'))), expr('~S(q, q)'))].map(canonicalClause).sort());
 });
+
+// The clauses of the premise and of the negated conclusion of exercises 9.27 and 9.28, with the
+// standardized variables renamed v and the Skolem constants Sk
+const headClauses = (kind) => clausesOf(`ForAll(x, ${kind}(x) ==> Animal(x))`,
+  `~ForAll(h, Exists(x, ${kind}(x) & HeadOf(h, x)) ==> Exists(y, Animal(y) & HeadOf(h, y)))`)
+  .map((c) => String(c).replace(/v_\d+/g, 'v').replace(/Sk\d+/g, 'Sk')).sort();
 
 // 9-Inference-In-First-Order-Logic/ex_27
 test('ch09_ex27: the head of a horse is the head of an animal', () => {
   const clauses = clausesOf('ForAll(x, Horse(x) ==> Animal(x))',
     '~ForAll(h, Exists(x, Horse(x) & HeadOf(h, x)) ==> Exists(y, Animal(y) & HeadOf(h, y)))');
   assert.ok(refute(clauses));
+  // as in the community answer: one clause for the premise, three for the negated conclusion
+  assert.deepEqual(headClauses('Horse'), ['(Animal(v) | ~Horse(v))', '(~Animal(v) | ~HeadOf(Sk, v))', 'HeadOf(Sk, Sk)', 'Horse(Sk)']);
 });
 
 // 9-Inference-In-First-Order-Logic/ex_28
@@ -114,6 +158,8 @@ test('ch09_ex28: the head of a sheep is the head of an animal', () => {
   const clauses = clausesOf('ForAll(x, Sheep(x) ==> Animal(x))',
     '~ForAll(h, Exists(x, Sheep(x) & HeadOf(h, x)) ==> Exists(y, Animal(y) & HeadOf(h, y)))');
   assert.ok(refute(clauses));
+  // as in the community answer
+  assert.deepEqual(headClauses('Sheep'), ['(Animal(v) | ~Sheep(v))', '(~Animal(v) | ~HeadOf(Sk, v))', 'HeadOf(Sk, Sk)', 'Sheep(Sk)']);
 });
 
 // The term t with the bindings of theta applied until nothing changes
@@ -185,6 +231,17 @@ test('ch09_ex11: depth-bounded backward chaining proves 7 <= 3 + 9', () => {
 // 9-Inference-In-First-Order-Logic/ex_12
 test('ch09_ex12: depth-bounded backward chaining proves 5 <= 4 + 9', () => {
   assert.notEqual(idProve(leqKb(4, 5), 'Leq(5, Plus(4, 9))', 5), null);
+  // as in the community answer: the three forward-chaining steps
+  const steps = [['(Leq(w, y) & Leq(x, z)) ==> Leq(Plus(w, x), Plus(y, z))', ['Leq(N0, N4)', 'Leq(N5, N9)'], 'Leq(Plus(N0, N5), Plus(N4, N9))'],
+    ['(Leq(x, y) & Leq(y, z)) ==> Leq(x, z)', ['Leq(N5, Plus(N5, N0))', 'Leq(Plus(N5, N0), Plus(N0, N5))'], 'Leq(N5, Plus(N0, N5))'],
+    ['(Leq(x, y) & Leq(y, z)) ==> Leq(x, z)', ['Leq(N5, Plus(N0, N5))', 'Leq(Plus(N0, N5), Plus(N4, N9))'], 'Leq(N5, Plus(N4, N9))']];
+  for (const [rule, premises, conclusion] of steps) {
+    const r = expr(rule), theta = unify(r.args[0], new Expr('&', ...premises.map(expr)), {});
+    assert.equal(String(fullSubst(theta, r.args[1])), conclusion);
+  }
+  // the premises of the second step are instances of axioms 4 and 6
+  assert.notEqual(unify(expr('Leq(x, Plus(x, N0))'), expr('Leq(N5, Plus(N5, N0))'), {}), null);
+  assert.notEqual(unify(expr('Leq(Plus(x, y), Plus(y, x))'), expr('Leq(Plus(N5, N0), Plus(N0, N5))'), {}), null);
 });
 
 // 9-Inference-In-First-Order-Logic/ex_13
@@ -202,6 +259,9 @@ test('ch09_ex16: bounded backward chaining enumerates horses, each entailed by f
   for (const h of found) assert.ok(fcProves(horseClauses, `Horse(${h})`), h);
   // the search is infinite: the bound cut some branch
   assert.equal(cut.off, true);
+  // as in the community answer: forward chaining finds exactly these two
+  const fc = [...folFcAsk(new FolKB(horseClauses), q)].map((t) => String(fullSubst(t, expr('h'))));
+  assert.deepEqual(fc.sort(), ['Bluebeard', 'Charlie']);
 });
 
 // 9-Inference-In-First-Order-Logic/ex_20
@@ -225,6 +285,27 @@ test('ch09_ex21: demodulation rewrites x + 0 to x', () => {
   assert.ok(equal(demodulate(rule, expr('Q(Plus(Plus(A, 0), 0))')), expr('Q(A)')));
   assert.ok(equal(demodulate(rule, expr('Q(Times(Plus(B, 0), A))')), expr('Q(Times(B, A))')));
   assert.ok(equal(demodulate(rule, expr('Q(Plus(A, B))')), expr('Q(Plus(A, B))')));
+  // as in the community answer: the derivatives of the rewrite rules for d, simplified
+  const x = expr('x');
+  assert.equal(String(d(expr('x * x - x'), x)), '((2 * x) - 1)');
+  assert.equal(String(d(expr('x ** 3 + 2 * x'), x)), '((3 * (x ** 2)) + 2)');
+  assert.equal(String(d(expr('x ** x'), x)), '((x * (x ** (x - 1))) + ((x ** x) * log(x)))');
+  assert.equal(String(d(expr('log(x * x)'), x)), '((2 * x) / (x ** 2))');
+  const evaluate = (e, v) => {
+    if (typeof e === 'number') return e;
+    if (!e.args.length) return v;
+    const vs = e.args.map((a) => evaluate(a, v));
+    if (e.op === 'log') return Math.log(vs[0]);
+    if (e.op === '-' && vs.length === 1) return -vs[0];
+    return { '+': vs[0] + vs[1], '-': vs[0] - vs[1], '*': vs[0] * vs[1], '/': vs[0] / vs[1], '**': vs[0] ** vs[1] }[e.op];
+  };
+  for (const f of ['x * x - x', 'x ** 3 + 2 * x', '(x + 1) / (x * x)', 'log(x * x)', 'x ** x', 'x - (-x)', '(x * 2) / (-(x * 2))', 'x ** 2 / x']) {
+    const derivative = d(expr(f), x);
+    for (const point of [0.7, 1.3, 2.5]) {
+      const h = 1e-6, numeric = (evaluate(expr(f), point + h) - evaluate(expr(f), point - h)) / (2 * h);
+      assert.ok(Math.abs(evaluate(derivative, point) - numeric) <= Math.max(1e-4 * Math.abs(numeric), 1e-6), f);
+    }
+  }
 });
 
 // 9-Inference-In-First-Order-Logic/ex_22
@@ -237,6 +318,13 @@ test('ch09_ex22: Solve returns a path of successors ending in a goal', () => {
   assert.equal(path[0], 'A');
   assert.equal(path.at(-1), 'E');
   for (let i = 1; i < path.length; i++) assert.ok(facts.some(([a, b]) => a === path[i - 1] && b === path[i]));
+  // the graph of the community answer: the path found, as in the community answer
+  const edges = [['S', 'A'], ['S', 'B'], ['A', 'C'], ['B', 'C'], ['C', 'G'], ['A', 'D']];
+  const kb2 = new FolKB([...edges.map(([a, b]) => `Successor(${a}, ${b})`), 'Goal(G)', 'Goal(x) ==> Solve(x, Cons(x, Nil))',
+    '(Successor(x, y) & Solve(y, p)) ==> Solve(x, Cons(x, p))']);
+  const q2 = expr('Solve(S, p)'), states = [];
+  for (let t = resolve(folBcAsk(kb2, q2).next().value, q2).args[1]; t.op !== 'Nil'; t = t.args[1]) states.push(t.args[0].op);
+  assert.deepEqual(states, ['S', 'A', 'C', 'G']);
 });
 
 // A string of s with its variables renamed in order of appearance, equal for variants
@@ -284,6 +372,16 @@ test('ch09_ex23: bounded forward chaining answers Ancestor(Mother(y), John) with
   assert.equal(y('Ancestor(Mother(y), John)'), 'John');
   assert.equal(y('Ancestor(Mother(Mother(y)), John)'), 'John');
   assert.equal(boundedFc(facts, rules, 'Ancestor(Mother(John), Mother(Mother(John)))', 5), 'bound');
+  // as in the community answer: (1) at once, (2) and (3) after one iteration, (3) with y unbound
+  assert.notEqual(boundedFc(facts, rules, 'Ancestor(Mother(y), John)', 1), 'bound');
+  assert.equal(boundedFc(facts, rules, 'Ancestor(Mother(Mother(y)), John)', 1), 'bound');
+  assert.equal(y('Ancestor(Mother(Mother(y)), John)'), 'John');
+  assert.notEqual(boundedFc(facts, rules, 'Ancestor(Mother(Mother(y)), John)', 2), 'bound');
+  const q3 = 'Ancestor(Mother(Mother(Mother(y))), Mother(y))';
+  assert.equal(boundedFc(facts, rules, q3, 1), 'bound');
+  const theta = boundedFc(facts, rules, q3, 2);
+  assert.notEqual(theta, 'bound');
+  assert.ok(isVariable(resolve(theta, expr('y'))));
 });
 
 // 9-Inference-In-First-Order-Logic/ex_26
@@ -293,6 +391,9 @@ test('ch09_ex26: two clauses with two resolvents that are not variants', () => {
   assert.notEqual(canonicalClause(rs[0]), canonicalClause(rs[1]));
   const keys = rs.map(canonicalClause).sort();
   assert.deepEqual(keys, [canonicalClause(expr('Q(A) | ~Q(B)')), canonicalClause(expr('P(B) | ~P(A)'))].sort());
+  // as in the community answer
+  assert.deepEqual(folResolvents(expr('P(x) | Q(x)'), expr('~P(A) | ~P(B)')).map(canonicalClause).sort(),
+    [canonicalClause(expr('Q(A) | ~P(B)')), canonicalClause(expr('Q(B) | ~P(A)'))].sort());
 });
 
 // 9-Inference-In-First-Order-Logic/ex_29
@@ -300,6 +401,28 @@ test('ch09_ex29: resolution proves (A) from (B) but not (B) from (A)', () => {
   const a = 'ForAll(x, Exists(y, Geq(x, y)))', b = 'Exists(y, ForAll(x, Geq(x, y)))';
   assert.ok(refute(clausesOf(b, `~${a}`)));
   assert.ok(!refute(clausesOf(a, `~${b}`), 500));
+  // as in the community answer: one step with {x/X, y/Y} in (f), the occurs check in (g)
+  assert.deepEqual(bindings(unify(expr('Geq(x, Y)'), expr('Geq(X, y)'), {})), { x: 'X', y: 'Y' });
+  assert.equal(unify(expr('Geq(x, F(x))'), expr('Geq(G(y), y)'), {}), null);
+});
+
+// 9-Inference-In-First-Order-Logic/ex_10
+test('ch09_ex10: one definite clause and 9 ground facts encode any 3-SAT problem', () => {
+  // as in the community answer: one definite clause and 9 ground facts encode any 3-SAT problem
+  const facts = ['Not(T, F)', 'Not(F, T)'];
+  for (const a of 'TF') for (const b of 'TF') for (const c of 'TF') if (a + b + c !== 'FFF') facts.push(`Or(${a}, ${b}, ${c})`);
+  assert.equal(facts.length, 9);
+  // the single definite clause of the community answer for a 3-SAT problem over X1..Xn
+  const satClause = (clauses, n) => {
+    const lit = (l) => (l > 0 ? `x${l}` : `n${-l}`);
+    const body = [...Array.from({ length: n }, (_, i) => `Not(x${i + 1}, n${i + 1})`), ...clauses.map((c) => `Or(${c.map(lit).join(', ')})`)];
+    return `${body.join(' & ')} ==> Satisfiable`;
+  };
+  const satisfiable = [[1, 2, -3], [-1, 2, 3], [-2, -3, 1], [-1, -2, -3]];
+  assert.ok(!folBcAsk(new FolKB([...facts, satClause(satisfiable, 3)]), expr('Satisfiable')).next().done);
+  const allSigns = [];
+  for (const s1 of [1, -1]) for (const s2 of [1, -1]) for (const s3 of [1, -1]) allSigns.push([s1, 2 * s2, 3 * s3]);
+  assert.ok(folBcAsk(new FolKB([...facts, satClause(allSigns, 3)]), expr('Satisfiable')).next().done);
 });
 
 // Every term obtained from term by replacing some subterms with fresh variables
