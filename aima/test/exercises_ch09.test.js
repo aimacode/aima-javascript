@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Expr, expr, unify, subst, equal, conjuncts, disjuncts, negateLiteral, FolKB, folFcAsk, folBcAsk, crimeKb, folToCnf, folResolution } from '../logic.js';
+import {
+  Expr, expr, unify, subst, equal, conjuncts, disjuncts, negateLiteral, FolKB, folFcAsk, folBcAsk, crimeKb, folToCnf,
+  folResolution, folResolvents, canonicalClause, demodulate, parseDefiniteClause, standardizeVariables, isVariable,
+} from '../logic.js';
 
 // unify the pair; when it succeeds the substitution makes the two sentences identical
 function mgu(a, b) {
@@ -86,9 +89,9 @@ test('ch09_ex19: member over Cons lists: P(a, [1,2,3]) and P(2, [1,a,3])', () =>
 const clausesOf = (...ss) => ss.flatMap((s) => conjuncts(folToCnf(s)));
 
 // Refute a clause set by set-of-support resolution, with its last clause as the support
-function refute(clauses) {
+function refute(clauses, maxClauses = 5000) {
   const support = clauses[clauses.length - 1], lits = disjuncts(support).map(negateLiteral);
-  return folResolution(clauses.slice(0, -1), lits.length === 1 ? lits[0] : new Expr('&', ...lits));
+  return folResolution(clauses.slice(0, -1), lits.length === 1 ? lits[0] : new Expr('&', ...lits), false, maxClauses);
 }
 
 // 9-Inference-In-First-Order-Logic/ex_24
@@ -110,4 +113,190 @@ test('ch09_ex28: the head of a sheep is the head of an animal', () => {
   const clauses = clausesOf('ForAll(x, Sheep(x) ==> Animal(x))',
     '~ForAll(h, Exists(x, Sheep(x) & HeadOf(h, x)) ==> Exists(y, Animal(y) & HeadOf(h, y)))');
   assert.ok(refute(clauses));
+});
+
+// The term t with the bindings of theta applied until nothing changes
+function resolve(theta, t) {
+  for (let i = 0; i < 50; i++) {
+    const u = subst(theta, t);
+    if (equal(u, t)) return u;
+    t = u;
+  }
+  return t;
+}
+
+// Depth-bounded backward chaining: yield the substitutions proving the goals, each goal a [goal, depth] pair;
+// cut.off becomes true when a branch reaches depth 0
+function* bc(kb, goals, theta, cut) {
+  if (theta === null) return;
+  if (!goals.length) { yield theta; return; }
+  const [[goal, depth], ...rest] = goals;
+  if (depth <= 0) { cut.off = true; return; }
+  for (const rule of kb.clauses) {
+    const [lhs, rhs] = parseDefiniteClause(standardizeVariables(rule));
+    yield* bc(kb, [...lhs.map((g) => [g, depth - 1]), ...rest], unify(rhs, subst(theta, goal), theta), cut);
+  }
+}
+
+// The first proof of query by iterative deepening up to maxDepth, or null
+function idProve(kb, query, maxDepth) {
+  for (let d = 1; d <= maxDepth; d++) {
+    const r = bc(kb, [[expr(query), d]], {}, {}).next();
+    if (!r.done) return r.value;
+  }
+  return null;
+}
+
+const horseClauses = ['Horse(x) ==> Mammal(x)', 'Cow(x) ==> Mammal(x)', 'Pig(x) ==> Mammal(x)',
+  '(Offspring(x, y) & Horse(y)) ==> Horse(x)', 'Horse(Bluebeard)', 'Parent(Bluebeard, Charlie)',
+  'Offspring(x, y) ==> Parent(y, x)', 'Parent(x, y) ==> Offspring(y, x)',
+  // every mammal has a parent: G is the Skolem function
+  'Mammal(x) ==> Parent(G(x), x)'];
+const fcProves = (clauses, q) => !folFcAsk(new FolKB(clauses), expr(q)).next().done;
+
+// 9-Inference-In-First-Order-Logic/ex_7
+test('ch09_ex7: forward chaining on the horse sentences derives Mammal(Bluebeard) and Horse(Charlie)', () => {
+  assert.ok(fcProves(horseClauses, 'Mammal(Bluebeard)'));
+  assert.ok(fcProves(horseClauses, 'Horse(Charlie)'));
+  assert.ok(fcProves(horseClauses, 'Mammal(Charlie)'));
+  assert.ok(!fcProves(horseClauses, 'Cow(Charlie)'));
+});
+
+// 9-Inference-In-First-Order-Logic/ex_8
+test('ch09_ex8: the occurs check and the Skolem function block P(q, q)', () => {
+  assert.equal(unify(expr('P(x, F(x))'), expr('P(q, q)'), {}), null);
+  const [clause] = conjuncts(folToCnf('ForAll(x, Exists(y, P(x, y)))'));
+  // the existential became a function of x
+  assert.ok(clause.args[1] instanceof Expr && clause.args[1].args.some((a) => equal(a, clause.args[0])));
+  assert.ok(!folResolution([clause], expr('P(q, q)'), false, 500));
+  // a Skolem constant in place of the function would let resolution derive P(q, q)
+  assert.ok(folResolution([expr('P(x, Sk0)')], expr('P(q, q)')));
+});
+
+const leqKb = (a, b) => new FolKB([`Leq(0, ${a})`, `Leq(${b}, 9)`, 'Leq(x, x)', 'Leq(x, Plus(x, 0))', 'Leq(Plus(x, 0), x)',
+  'Leq(Plus(x, y), Plus(y, x))', '(Leq(w, y) & Leq(x, z)) ==> Leq(Plus(w, x), Plus(y, z))', '(Leq(x, y) & Leq(y, z)) ==> Leq(x, z)']);
+
+// 9-Inference-In-First-Order-Logic/ex_11
+test('ch09_ex11: depth-bounded backward chaining proves 7 <= 3 + 9', () => {
+  assert.notEqual(idProve(leqKb(3, 7), 'Leq(7, Plus(3, 9))', 5), null);
+});
+
+// 9-Inference-In-First-Order-Logic/ex_12
+test('ch09_ex12: depth-bounded backward chaining proves 5 <= 4 + 9', () => {
+  assert.notEqual(idProve(leqKb(4, 5), 'Leq(5, Plus(4, 9))', 5), null);
+});
+
+// 9-Inference-In-First-Order-Logic/ex_13
+test('ch09_ex13: with no siblings, the father of the man is the speaker', () => {
+  const clauses = ['Father(HisFather, Man)', 'Father(MyFather, Me)', 'Son(HisFather, MyFather)', '~Son(x, y) | Child(x, y)',
+    '~Father(p, Me) | ~Child(x, p) | Equal(x, Me)'].map(expr);
+  assert.ok(folResolution(clauses, expr('Father(Me, Man)'), true));
+});
+
+// 9-Inference-In-First-Order-Logic/ex_16
+test('ch09_ex16: bounded backward chaining enumerates horses, each entailed by forward chaining', () => {
+  const kb = new FolKB(horseClauses), cut = {}, q = expr('Horse(h)');
+  const found = new Set([...bc(kb, [[q, 4]], {}, cut)].map((t) => String(resolve(t, q).args[0])));
+  assert.ok(found.has('Bluebeard') && found.has('Charlie'));
+  for (const h of found) assert.ok(fcProves(horseClauses, `Horse(${h})`), h);
+  // the search is infinite: the bound cut some branch
+  assert.equal(cut.off, true);
+});
+
+// 9-Inference-In-First-Order-Logic/ex_20
+test('ch09_ex20: sorting by definite clauses agrees with sort', () => {
+  const clauses = ['Select(x, Cons(x, t), t)', 'Select(x, t, r) ==> Select(x, Cons(h, t), Cons(h, r))', 'Perm(Nil, Nil)',
+    '(Select(h, l, r) & Perm(r, t)) ==> Perm(l, Cons(h, t))', 'Sorted(Nil)', 'Sorted(Cons(x, Nil))',
+    '(Leq(x, y) & Sorted(Cons(y, t))) ==> Sorted(Cons(x, Cons(y, t)))', '(Perm(l, s) & Sorted(s)) ==> Sort(l, s)'];
+  for (let i = 1; i <= 5; i++) for (let j = i; j <= 5; j++) clauses.push(`Leq(N${i}, N${j})`);
+  const kb = new FolKB(clauses);
+  const toTerm = (xs) => xs.reduceRight((t, x) => `Cons(N${x}, ${t})`, 'Nil');
+  const toList = (t) => (t.op === 'Nil' ? [] : [Number(t.args[0].op.slice(1)), ...toList(t.args[1])]);
+  for (const l of [[3, 1, 2], [5, 4, 3, 2], [1, 2, 3], [2, 5, 1, 4], [4]]) {
+    const q = expr(`Sort(${toTerm(l)}, s)`), theta = folBcAsk(kb, q).next().value;
+    assert.deepEqual(toList(resolve(theta, q).args[1]), [...l].sort((a, b) => a - b));
+  }
+});
+
+// 9-Inference-In-First-Order-Logic/ex_21
+test('ch09_ex21: demodulation rewrites x + 0 to x', () => {
+  const rule = expr('Equal(Plus(x, 0), x)');
+  assert.ok(equal(demodulate(rule, expr('Q(Plus(Plus(A, 0), 0))')), expr('Q(A)')));
+  assert.ok(equal(demodulate(rule, expr('Q(Times(Plus(B, 0), A))')), expr('Q(Times(B, A))')));
+  assert.ok(equal(demodulate(rule, expr('Q(Plus(A, B))')), expr('Q(Plus(A, B))')));
+});
+
+// 9-Inference-In-First-Order-Logic/ex_22
+test('ch09_ex22: Solve returns a path of successors ending in a goal', () => {
+  const facts = [['A', 'B'], ['A', 'C'], ['B', 'D'], ['C', 'E'], ['D', 'F']];
+  const kb = new FolKB([...facts.map(([a, b]) => `Successor(${a}, ${b})`), 'Goal(E)', 'Goal(x) ==> Solve(x, Cons(x, Nil))',
+    '(Successor(x, y) & Solve(y, p)) ==> Solve(x, Cons(x, p))']);
+  const q = expr('Solve(A, p)'), path = [];
+  for (let t = resolve(folBcAsk(kb, q).next().value, q).args[1]; t.op !== 'Nil'; t = t.args[1]) path.push(t.args[0].op);
+  assert.equal(path[0], 'A');
+  assert.equal(path.at(-1), 'E');
+  for (let i = 1; i < path.length; i++) assert.ok(facts.some(([a, b]) => a === path[i - 1] && b === path[i]));
+});
+
+// A string of s with its variables renamed in order of appearance, equal for variants
+function variantKey(s) {
+  const names = new Map();
+  const walk = (x) => {
+    if (isVariable(x)) { if (!names.has(x.op)) names.set(x.op, `V${names.size}`); return names.get(x.op); }
+    if (!(x instanceof Expr)) return String(x);
+    return x.args.length ? `${x.op}(${x.args.map(walk).join(',')})` : x.op;
+  };
+  return walk(s);
+}
+
+// Forward chaining in rounds over facts that may contain variables: the bindings for query, or 'bound'
+function boundedFc(facts, rules, query, maxRounds) {
+  facts = facts.map(expr);
+  for (let round = 0; round < maxRounds; round++) {
+    for (const f of facts) {
+      const theta = unify(expr(query), standardizeVariables(f), {});
+      if (theta !== null) return theta;
+    }
+    const fresh = [], keys = new Set(facts.map(variantKey));
+    for (const rule of rules) {
+      const [lhs, rhs] = parseDefiniteClause(standardizeVariables(expr(rule)));
+      const match = (ps, theta) => {
+        if (theta === null) return;
+        if (!ps.length) {
+          const q = resolve(theta, rhs), k = variantKey(q);
+          if (!keys.has(k)) { keys.add(k); fresh.push(q); }
+          return;
+        }
+        for (const f of facts) match(ps.slice(1), unify(subst(theta, ps[0]), standardizeVariables(f), theta));
+      };
+      match(lhs, {});
+    }
+    facts = [...facts, ...fresh];
+  }
+  return 'bound';
+}
+
+// 9-Inference-In-First-Order-Logic/ex_23
+test('ch09_ex23: bounded forward chaining answers Ancestor(Mother(y), John) with y/John', () => {
+  const facts = ['Ancestor(Mother(x), x)'], rules = ['(Ancestor(x, y) & Ancestor(y, z)) ==> Ancestor(x, z)'];
+  const y = (q) => String(resolve(boundedFc(facts, rules, q, 5), expr('y')));
+  assert.equal(y('Ancestor(Mother(y), John)'), 'John');
+  assert.equal(y('Ancestor(Mother(Mother(y)), John)'), 'John');
+  assert.equal(boundedFc(facts, rules, 'Ancestor(Mother(John), Mother(Mother(John)))', 5), 'bound');
+});
+
+// 9-Inference-In-First-Order-Logic/ex_26
+test('ch09_ex26: two clauses with two resolvents that are not variants', () => {
+  const rs = folResolvents(expr('P(x) | Q(x)'), expr('~P(A) | ~Q(B)'));
+  assert.equal(rs.length, 2);
+  assert.notEqual(canonicalClause(rs[0]), canonicalClause(rs[1]));
+  const keys = rs.map(canonicalClause).sort();
+  assert.deepEqual(keys, [canonicalClause(expr('Q(A) | ~Q(B)')), canonicalClause(expr('P(B) | ~P(A)'))].sort());
+});
+
+// 9-Inference-In-First-Order-Logic/ex_29
+test('ch09_ex29: resolution proves (A) from (B) but not (B) from (A)', () => {
+  const a = 'ForAll(x, Exists(y, Geq(x, y)))', b = 'Exists(y, ForAll(x, Geq(x, y)))';
+  assert.ok(refute(clausesOf(b, `~${a}`)));
+  assert.ok(!refute(clausesOf(a, `~${b}`), 500));
 });
