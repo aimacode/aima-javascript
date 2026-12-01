@@ -445,3 +445,64 @@ test('PolygonNavigationProblem and PolygonNavigationAgentProgram (exercises 3.9 
   assert.deepEqual(free.program(view), [0, 0]);
   assert.deepEqual(free.state, [0, 5]);
 });
+
+test('local search edge cases: a start at the peak, plateaus, one cell, no restarts, empty grids', () => {
+  const peak = () => new PeakFindingProblem([0, 3], [[0, 5, 10, 20], [-3, 7, 11, 5]]);
+  const plateau = () => new PeakFindingProblem([1, 1], [[4, 4, 4], [4, 4, 4], [4, 4, 4]], directions8);
+  const cell = () => new PeakFindingProblem([0, 0], [[7]]);
+  for (const local of [hillClimbing, stochasticHillClimbing, firstChoiceHillClimbing,
+    (p) => simulatedAnnealing(p, () => 0)]) {
+    assert.deepEqual(local(peak()), [0, 3]);
+    // no neighbor is strictly higher on a plateau, so the climb stops at the start (at
+    // temperature 0 simulated annealing returns the start at once)
+    assert.deepEqual(local(plateau()), [1, 1]);
+    assert.deepEqual(local(cell()), [0, 0]);
+  }
+  // simulated annealing from a cell without neighbors returns it at any temperature
+  assert.deepEqual(simulatedAnnealing(cell(), () => 100), [0, 0]);
+  assert.deepEqual(randomRestartHillClimbing(peak(), () => [0, 3], 3), [0, 3]);
+  assert.equal(randomRestartHillClimbing(peak(), () => [0, 0], 0), null);
+  assert.throws(() => new PeakFindingProblem([0, 0], []), /grid is empty/);
+  assert.throws(() => new PeakFindingProblem([0, 0], [[]]), /grid is empty/);
+});
+
+test('genetic algorithm edge cases: a fit initial population, one individual, no generations', () => {
+  seed(31);
+  const fitness = (x) => x.reduce((a, b) => a + b, 0);
+  // the individual is chosen twice, recombined with itself and never mutated
+  assert.deepEqual(geneticAlgorithm([[1, 0, 1]], fitness, [0, 1], null, 5, 0), [1, 0, 1]);
+  // no generation: the fittest individual of the initial population
+  assert.deepEqual(geneticAlgorithm([[0, 0], [1, 1], [1, 0]], fitness, [0, 1], null, 0), [1, 1]);
+  // a population that is all fit already stays fit: the first generation reaches the threshold
+  assert.deepEqual(geneticAlgorithm([[1, 1], [1, 1]], fitness, [0, 1], 2, 10, 0), [1, 1]);
+});
+
+test('search agents edge cases: no solution for the problem-solving, greedy and online agents', () => {
+  assert.equal(greedyBestFirstGraphSearch(deadEnd(), (n) => deadEnd().h(n)), null);
+  class Stuck extends SimpleProblemSolvingAgentProgram {
+    updateState(state, percept) { return percept; }
+    formulateGoal() { return 'C'; }
+    formulateProblem() { return deadEnd(); }
+    search(problem) { this.searches = (this.searches ?? 0) + 1; return breadthFirstGraphSearch(problem)?.solution() ?? null; }
+  }
+  const agent = new Stuck();
+  assert.equal(agent.program('A'), null);
+  assert.equal(agent.program('A'), null);
+  assert.equal(agent.searches, 2);
+  // the online agent explores every state of a space without the goal, then stops
+  const missing = new OnlineSearchProblem('State_1', 'State_9', oneDimStateSpace);
+  const dfs = new OnlineDFSAgent(missing);
+  let state = 'State_1', steps = 0;
+  const visited = new Set([state]);
+  for (let a = dfs.program(state); a !== null && steps < 100; a = dfs.program(state), steps++) {
+    state = missing.output(state, a);
+    visited.add(state);
+  }
+  assert.ok(steps < 100);
+  assert.equal(visited.size, 6);
+  // the erratic vacuum world: sucking on a clean square may deposit dirt (Figure 4.9)
+  const erratic = new GraphProblemStochastic('State_4', ['State_7'], vacuumWorld);
+  assert.deepEqual(erratic.result('State_4', 'Suck'), ['State_4', 'State_2']);
+  assert.deepEqual(erratic.result('State_5', 'Suck'), ['State_5', 'State_1']);
+  assert.deepEqual(erratic.result('State_1', 'Suck'), ['State_7', 'State_5']);
+});

@@ -159,8 +159,9 @@ export class SimpleProblemSolvingAgentProgram {
     if (!this.seq.length) {
       const goal = this.formulateGoal(this.state);
       const problem = this.formulateProblem(this.state, goal);
-      this.seq = this.search(problem);
-      if (!this.seq || !this.seq.length) return null;
+      // a failed search gives the null action, and the next percept formulates again
+      this.seq = this.search(problem) ?? [];
+      if (!this.seq.length) return null;
     }
     return this.seq.shift();
   }
@@ -688,6 +689,7 @@ export class PourProblem extends Problem {
 export class PeakFindingProblem extends Problem {
   constructor(initial, grid, definedActions = directions4) {
     super(initial);
+    if (!grid.length || !grid[0].length) throw new Error('PeakFindingProblem: the grid is empty');
     this.grid = grid; this.definedActions = definedActions;
     this.n = grid.length; this.m = grid[0].length;
   }
