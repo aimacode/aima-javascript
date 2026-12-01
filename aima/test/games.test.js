@@ -130,7 +130,17 @@ test('edge cases: terminal states, ties, depth 0, sure chances and one-square bo
   for (const choose of [minmaxDecision, alphaBetaSearch, alphaBetaCutoffSearch, expectMinmax]) {
     assert.equal(choose('B1', f52), null);
   }
+  assert.equal(iterativeDeepeningAlphaBetaSearch('B1', f52), null);
+  // the won board still has empty squares, so only the terminal test stops the searches
+  for (const choose of [minmaxDecision, alphaBetaSearch, alphaBetaCutoffSearch, iterativeDeepeningAlphaBetaSearch]) {
+    assert.equal(choose(won, ttt), null);
+  }
   assert.equal(monteCarloTreeSearch(won, ttt, 10, mulberry32(1)), null);
+  // a game that starts finished asks no player for a move and scores the initial state
+  const over = new TicTacToe();
+  over.initial = won;
+  assert.equal(over.playGame(() => { throw new Error('no move is asked in a finished game'); }), -1);
+  // depth limit 0: no depth is searched, so no move is chosen
   assert.equal(iterativeDeepeningAlphaBetaSearch('A', f52, 1, 0), null);
   // on ties the first move is kept
   class Flat extends Fig52Game { utility() { return 0; } }
@@ -148,4 +158,15 @@ test('edge cases: terminal states, ties, depth 0, sure chances and one-square bo
   const tiny = new TicTacToe(1, 1, 1);
   assert.deepEqual(randomPlayer(tiny, tiny.initial, mulberry32(2)), [1, 1]);
   assert.equal(tiny.playGame((g, s) => randomPlayer(g, s), (g, s) => randomPlayer(g, s)), 1);
+  for (const choose of [minmaxDecision, alphaBetaSearch, alphaBetaCutoffSearch, iterativeDeepeningAlphaBetaSearch,
+    (s, g) => monteCarloTreeSearch(s, g, 5, mulberry32(3))]) {
+    assert.deepEqual(choose(tiny.initial, tiny), [1, 1]);
+  }
+  // no playouts: the root is expanded and the first legal move is returned
+  assert.deepEqual(monteCarloTreeSearch(tiny.initial, tiny, 0), [1, 1]);
+  assert.deepEqual(monteCarloTreeSearch(ttt.initial, ttt, 0), [1, 1]);
+  // expectiminimax with a single move, and with two moves of equal value (0.4) keeping the first
+  class OnlyRisky extends CoinGame { actions(s) { return s.board === 'S' ? ['risky'] : super.actions(s); } }
+  assert.equal(expectMinmax(new OnlyRisky(0.1).initial, new OnlyRisky(0.1)), 'risky');
+  assert.equal(expectMinmax(new CoinGame(0.4).initial, new CoinGame(0.4)), 'safe');
 });
