@@ -499,13 +499,30 @@ test('ch03_ex33: n vehicles, A* with the max of single-vehicle distances', () =>
     }
     result(state, a) { return a; }
   }
-  // alone a vehicle covers at most one square per step, so its Manhattan distance is its cost
-  const hMax = (p) => (node) => Math.max(...node.state.map(([x, y], i) => Math.abs(x - p.goal[i][0]) + Math.abs(y - p.goal[i][1])));
+  // a vehicle covers at most two squares per step (when hopping), so half its Manhattan distance
+  // rounded up is admissible; the Manhattan distance itself is not
+  const manhattan = (p, state) => state.map(([x, y], i) => Math.abs(x - p.goal[i][0]) + Math.abs(y - p.goal[i][1]));
+  const hMax = (p) => (node) => Math.max(...manhattan(p, node.state).map((d) => Math.ceil(d / 2)));
   for (const n of [2, 3]) {
     const p = new Vehicles(n);
     const bfs = breadthFirstGraphSearch(p), astar = astarSearch(p, hMax(p));
     assert.equal(astar.pathCost, bfs.depth);
   }
+  // the true cost of every state for n = 3, by breadth-first search from the goal (every move can be undone)
+  const p = new Vehicles(3), cost = new Map([[stateKey(p.goal), 0]]);
+  for (let frontier = [p.goal]; frontier.length;) {
+    const next = [];
+    for (const s of frontier) {
+      for (const a of p.actions(s)) {
+        const t = p.result(s, a);
+        if (!cost.has(stateKey(t))) { cost.set(stateKey(t), cost.get(stateKey(s)) + 1); next.push(t); }
+      }
+    }
+    frontier = next;
+  }
+  const states = [...cost.keys()].map((k) => JSON.parse(k));
+  assert.ok(states.every((s) => hMax(p)({ state: s }) <= cost.get(stateKey(s))));
+  assert.ok(states.some((s) => Math.max(...manhattan(p, s)) > cost.get(stateKey(s))));
 });
 
 // 3-Solving-Problems-By-Searching/ex_34
