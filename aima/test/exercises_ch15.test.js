@@ -247,3 +247,115 @@ test('ch15_ex20: forward and backward elimination orders on the umbrella DBN', (
   // the largest factor (in variables) does not grow with the number of slices in either order
   assert.ok(sizes.every(([f, b]) => f === sizes[0][0] && b === sizes[0][1] && f <= 3 && b <= 3));
 });
+
+// Filtering with the HMM of the given transition and sensor matrices (the sensor rows indexed by symbol)
+function filtering(A, B, prior, observations) {
+  const sensor = Object.fromEntries(B[0].map((_, o) => [o, B.map((row) => row[o])]));
+  const hmm = new HiddenMarkovModel(A, sensor, prior);
+  let f = prior;
+  return observations.map((o) => (f = forward(hmm, f, o)));
+}
+
+const MAZE = ['#######', '#.....#', '#.#.#.#', '#.....#', '#######'];
+
+// The maze HMM: a random walk to free neighbours, and four wall sensors each wrong with probability epsilon
+function mazeHmm(epsilon) {
+  const cells = [];
+  MAZE.forEach((row, r) => [...row].forEach((ch, c) => { if (ch === '.') cells.push([r, c]); }));
+  const index = (r, c) => cells.findIndex(([a, b]) => a === r && b === c);
+  const moves = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  const A = cells.map(([r, c]) => {
+    const row = Array(cells.length).fill(0), nbrs = moves.filter(([dr, dc]) => MAZE[r + dr][c + dc] === '.');
+    for (const [dr, dc] of nbrs) row[index(r + dr, c + dc)] = 1 / nbrs.length;
+    return row;
+  });
+  const walls = cells.map(([r, c]) => moves.map(([dr, dc]) => MAZE[r + dr][c + dc] === '#'));
+  const symbols = Array.from({ length: 16 }, (_, m) => [0, 1, 2, 3].map((k) => Boolean((m >> (3 - k)) & 1)));
+  const B = walls.map((w) => symbols.map((s) => {
+    const wrong = s.filter((x, k) => x !== w[k]).length;
+    return epsilon ** wrong * (1 - epsilon) ** (4 - wrong);
+  }));
+  const trueSymbol = walls.map((w) => symbols.findIndex((s) => s.every((x, k) => x === w[k])));
+  return [cells, A, B, trueSymbol, index];
+}
+
+const argmax = (v) => v.indexOf(Math.max(...v));
+
+// 15-Probabilistic-Reasoning-Over-Time/ex_6
+test('ch15_ex6: the location singled out by perfect sensing stays the most probable for small noise', () => {
+  const [cells, A, B, trueSymbol, index] = mazeHmm(0);
+  const path = [index(1, 1), index(1, 2), index(1, 3), index(2, 3)];
+  const observations = path.map((i) => trueSymbol[i]), prior = cells.map(() => 1 / cells.length);
+  const exact = filtering(A, B, prior, observations).at(-1);
+  assert.equal(exact.filter((p) => p > 0).length, 1);
+  for (const epsilon of [0.01, 0.001]) {
+    const [, A2, B2] = mazeHmm(epsilon);
+    assert.equal(argmax(filtering(A2, B2, prior, observations).at(-1)), argmax(exact));
+  }
+});
+
+// The n x m grid HMM with heading: the robot keeps its heading with probability keep, otherwise
+// (or at a wall) it picks a new one at random; the sensor reports the true cell w.p. .1, each of
+// the 8 around it w.p. .05, each of the 16 around those w.p. .025, and nothing otherwise
+function gridHeadingHmm(n, m, keep) {
+  const headings = [[0, 1], [1, 0], [0, -1], [-1, 0]], states = [];
+  for (let x = 0; x < n; x++) for (let y = 0; y < m; y++) for (let h = 0; h < 4; h++) states.push([x, y, h]);
+  const index = (x, y, h) => (x * m + y) * 4 + h;
+  const A = states.map(([x, y, h]) => {
+    const row = Array(states.length).fill(0);
+    const inside = (d) => x + headings[d][0] >= 0 && x + headings[d][0] < n && y + headings[d][1] >= 0 && y + headings[d][1] < m;
+    const options = [0, 1, 2, 3].filter(inside);
+    const weights = new Map(options.map((d) => [d, inside(h) ? (1 - keep) / options.length : 1 / options.length]));
+    if (inside(h)) weights.set(h, weights.get(h) + keep);
+    for (const [d, w] of weights) row[index(x + headings[d][0], y + headings[d][1], d)] += w;
+    return row;
+  });
+  const cells = [];
+  for (let x = 0; x < n; x++) for (let y = 0; y < m; y++) cells.push([x, y]);
+  const B = states.map(([x, y]) => {
+    const row = cells.map(([cx, cy]) => ({ 0: 0.1, 1: 0.05, 2: 0.025 })[Math.max(Math.abs(cx - x), Math.abs(cy - y))] ?? 0);
+    row.push(1 - row.reduce((a, b) => a + b, 0));
+    return row;
+  });
+  return [states, A, B];
+}
+
+// The mean Manhattan error, after the first 5 steps, of the posterior mode of the location and of a
+// fixed guess of a central cell
+function track(n, m, keep, steps, seed) {
+  const [states, A, B] = gridHeadingHmm(n, m, keep), rng = new RNG(seed);
+  const draw = (p) => { let u = rng.random(); for (let i = 0; i < p.length; i++) { u -= p[i]; if (u < 0) return i; } return p.length - 1; };
+  let state = Math.floor(rng.random() * states.length);
+  const truth = [], observations = [];
+  for (let t = 0; t < steps; t++) {
+    state = draw(A[state]);
+    truth.push(states[state]);
+    observations.push(draw(B[state]));
+  }
+  const errors = filtering(A, B, states.map(() => 1 / states.length), observations).map((f, t) => {
+    const loc = Array(n * m).fill(0);
+    f.forEach((p, i) => { loc[states[i][0] * m + states[i][1]] += p; });
+    const k = argmax(loc);
+    const [x, y] = truth[t], cx = Math.floor((n - 1) / 2), cy = Math.floor((m - 1) / 2);
+    return [Math.abs(Math.floor(k / m) - x) + Math.abs((k % m) - y), Math.abs(cx - x) + Math.abs(cy - y)];
+  }).slice(5);
+  return [0, 1].map((i) => errors.reduce((a, e) => a + e[i], 0) / errors.length);
+}
+
+// Over 6 seeded runs the filter is within 2 cells on average and beats the fixed guess
+function checkTracking(keep, seed) {
+  const runs = Array.from({ length: 6 }, (_, i) => track(6, 6, keep, 40, seed + 100 * i));
+  const mean = (i) => runs.reduce((a, r) => a + r[i], 0) / runs.length;
+  assert.ok(mean(0) <= 2, String(mean(0)));
+  assert.ok(mean(0) < mean(1) - 0.5, `${mean(0)} ${mean(1)}`);
+}
+
+// 15-Probabilistic-Reasoning-Over-Time/ex_10
+test('ch15_ex10: filtering the grid robot with heading keeps the location error small (keep 0.8)', () => {
+  checkTracking(0.8, 10);
+});
+
+// 15-Probabilistic-Reasoning-Over-Time/ex_11
+test('ch15_ex11: filtering the grid robot with heading keeps the location error small (keep 0.7)', () => {
+  checkTracking(0.7, 11);
+});

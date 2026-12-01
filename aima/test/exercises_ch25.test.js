@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MCLmap, monteCarloLocalization } from '../robotics.js';
 import { mulberry32 } from '../learning.js';
+import { Problem, OnlineDFSAgent } from '../search.js';
 
 const close = (a, b, tol) => assert.ok(Math.abs(a - b) <= tol, `${a} != ${b}`);
 
@@ -61,4 +62,106 @@ test('ch25_ex2: MCL concentrates the particles near the true pose after a few mo
   const [tx, ty] = path.at(-1);
   const near = S.filter(([x, y]) => Math.abs(x - tx) + Math.abs(y - ty) <= 1).length;
   assert.ok(near > 0.7 * S.length, String(near));
+});
+
+const steps4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const inGrid = (grid, r, c) => r >= 0 && r < grid.length && c >= 0 && c < grid[0].length;
+
+// The connected obstacles of a Boolean grid: a Map from 'r,c' to the label of its obstacle
+function components(grid) {
+  const labels = new Map();
+  let k = 0;
+  grid.forEach((row, r) => row.forEach((x, c) => {
+    if (!x || labels.has(`${r},${c}`)) return;
+    k += 1;
+    const frontier = [[r, c]];
+    labels.set(`${r},${c}`, k);
+    while (frontier.length) {
+      const [a, b] = frontier.pop();
+      for (const [dr, dc] of steps4) {
+        const n = [a + dr, b + dc];
+        if (inGrid(grid, ...n) && grid[n[0]][n[1]] && !labels.has(`${n}`)) { labels.set(`${n}`, k); frontier.push(n); }
+      }
+    }
+  }));
+  return labels;
+}
+
+// The free cells as far (in grid steps) from two different obstacles as from the nearest: a
+// wavefront from every obstacle cell, labelled by obstacle
+function voronoi(grid) {
+  const dist = new Map(), owner = new Map(), frontier = [];
+  for (const [cell, k] of components(grid)) { dist.set(cell, 0); owner.set(cell, new Set([k])); frontier.push(cell.split(',').map(Number)); }
+  for (let i = 0; i < frontier.length; i++) {
+    const [r, c] = frontier[i], here = `${r},${c}`;
+    for (const [dr, dc] of steps4) {
+      const n = [r + dr, c + dc], key = `${n}`;
+      if (!inGrid(grid, ...n)) continue;
+      if (!dist.has(key)) { dist.set(key, dist.get(here) + 1); owner.set(key, new Set(owner.get(here))); frontier.push(n); }
+      else if (dist.get(key) === dist.get(here) + 1) for (const o of owner.get(here)) owner.get(key).add(o);
+    }
+  }
+  return new Set([...dist.keys()].filter((key) => { const [r, c] = key.split(',').map(Number); return !grid[r][c] && owner.get(key).size > 1; }));
+}
+
+// 25-Robotics/ex_7
+test('ch25_ex7: the Voronoi cells of a grid are equidistant from two obstacles', () => {
+  const rng = mulberry32(7);
+  let tested = 0;
+  for (let trial = 0; trial < 20; trial++) {
+    const grid = Array.from({ length: 9 }, () => Array.from({ length: 9 }, () => rng() < 0.15));
+    const labels = components(grid);
+    if (new Set(labels.values()).size < 2) continue;
+    tested += 1;
+    const cells = voronoi(grid);
+    for (let r = 0; r < 9; r++) {
+      for (let c = 0; c < 9; c++) {
+        if (grid[r][c]) continue;
+        const nearest = new Map();
+        for (const [cell, k] of labels) {
+          const [orow, ocol] = cell.split(',').map(Number), d = Math.abs(orow - r) + Math.abs(ocol - c);
+          nearest.set(k, Math.min(nearest.get(k) ?? d, d));
+        }
+        const best = [...nearest.values()].sort((a, b) => a - b);
+        assert.equal(cells.has(`${r},${c}`), best.length > 1 && best[0] === best[1]);
+      }
+    }
+  }
+  assert.ok(tested >= 5);
+});
+
+// An unknown grid maze: at each cell the robot senses which neighbours are free
+class Maze extends Problem {
+  constructor(grid, start, goal) { super(start, goal); this.grid = grid; }
+  actions(state) {
+    const [r, c] = state.split(',').map(Number);
+    return ['D', 'U', 'R', 'L'].filter((_, i) => inGrid(this.grid, r + steps4[i][0], c + steps4[i][1]) && !this.grid[r + steps4[i][0]][c + steps4[i][1]]);
+  }
+}
+
+// 25-Robotics/ex_10
+test('ch25_ex10: an online depth-first agent explores unknown mazes to the goal', () => {
+  const rng = mulberry32(10), move = (s, a) => { const [r, c] = s.split(',').map(Number), [dr, dc] = steps4['DURL'.indexOf(a)]; return `${r + dr},${c + dc}`; };
+  let tested = 0;
+  while (tested < 10) {
+    const grid = Array.from({ length: 8 }, () => Array.from({ length: 8 }, () => rng() < 0.3));
+    grid[0][0] = grid[7][7] = false;
+    const maze = new Maze(grid, '0,0', '7,7');
+    // the cells reachable from the start
+    const free = new Set(['0,0']), stack = ['0,0'];
+    while (stack.length) { const s = stack.pop(); for (const a of maze.actions(s)) { const n = move(s, a); if (!free.has(n)) { free.add(n); stack.push(n); } } }
+    if (!free.has('7,7')) continue;
+    tested += 1;
+    const agent = new OnlineDFSAgent(maze);
+    // every action of every cell is tried once, and each try is undone at most once by backtracking
+    const bound = 2 * [...free].reduce((n, c) => n + maze.actions(c).length, 0);
+    let state = '0,0';
+    for (let k = 0; k < bound; k++) {
+      const action = agent.program(state);
+      if (action === null) break;
+      assert.ok(maze.actions(state).includes(action));
+      state = move(state, action);
+    }
+    assert.equal(state, '7,7');
+  }
 });

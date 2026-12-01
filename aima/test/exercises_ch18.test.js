@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  mulberry32, DataSet, RestaurantDataSet, DecisionTreeLearner, DecisionFork, DecisionListLearner, informationContent,
+  mulberry32, DataSet, RestaurantDataSet, DecisionTreeLearner, DecisionFork, DecisionLeaf, DecisionListLearner, informationContent,
   PluralityLearner, leaveOneOut, crossValidation, crossValidationWrapper, errRatio, PerceptronLearner,
   BackPropagationLearner, NeuralNetLearner, network, findMaxNode, SVC, weightedMajority,
 } from '../learning.js';
@@ -272,4 +272,104 @@ test('ch18_ex33: three points in the plane are always separable, the XOR four ar
   }
   const four = bits(2).map((x) => [1, ...x]);
   assert.equal(hardPerceptron(four, bits(2).map(([a, b]) => a ^ b), 0, 500)[1], -1);
+});
+
+const distinct = (xs) => [...new Set(xs)];
+
+// The information gain of splitting the examples on attr
+function gain(examples, attr, target = -1) {
+  const t = (e) => e.at(target), classes = distinct(examples.map(t));
+  const entropy = (exs) => informationContent(classes.map((c) => exs.filter((e) => t(e) === c).length));
+  const split = distinct(examples.map((e) => e[attr])).map((v) => examples.filter((e) => e[attr] === v));
+  return entropy(examples) - split.reduce((s, part) => s + (part.length / examples.length) * entropy(part), 0);
+}
+
+// Decision trees with chi-squared pruning: refuse an insignificant split (top down), or grow the
+// full tree and cut the insignificant splits whose children are all leaves (bottom up)
+function chi2Tree(examples, attrs, topDown, critical = 3.841) {
+  const t = (e) => e.at(-1), classes = distinct(examples.map(t)).sort();
+  const deviation = (exs, attr) => {
+    let d = 0;
+    for (const v of distinct(exs.map((e) => e[attr]))) {
+      const part = exs.filter((e) => e[attr] === v);
+      for (const c of classes) {
+        const expected = (exs.filter((e) => t(e) === c).length * part.length) / exs.length;
+        if (expected) d += (part.filter((e) => t(e) === c).length - expected) ** 2 / expected;
+      }
+    }
+    return d;
+  };
+  const majority = (exs) => new DecisionLeaf(classes.reduce((a, b) => (exs.filter((e) => t(e) === b).length > exs.filter((e) => t(e) === a).length ? b : a)));
+  const grow = (exs, as) => {
+    if (distinct(exs.map(t)).length === 1 || !as.length) return majority(exs);
+    const a = as.reduce((x, y) => (gain(exs, y) > gain(exs, x) ? y : x));
+    if (topDown && deviation(exs, a) < critical) return majority(exs);
+    const fork = new DecisionFork(a, a, majority(exs));
+    for (const v of distinct(exs.map((e) => e[a]))) fork.add(v, grow(exs.filter((e) => e[a] === v), as.filter((b) => b !== a)));
+    if (!topDown && [...fork.branches.values()].every((x) => x instanceof DecisionLeaf) && deviation(exs, a) < critical) return majority(exs);
+    return fork;
+  };
+  return grow(examples, attrs);
+}
+
+// 18-Learning-From-Examples/ex_11
+test('ch18_ex11: on XOR, top-down chi-squared pruning stops at the root, bottom-up keeps the tree', () => {
+  const examples = [];
+  for (let i = 0; i < 10; i++) for (const a of [0, 1]) for (const b of [0, 1]) examples.push([a, b, a ^ b]);
+  assert.equal(gain(examples, 0), 0);
+  assert.equal(gain(examples, 1), 0);
+  assert.ok(chi2Tree(examples, [0, 1], true) instanceof DecisionLeaf);
+  const bottomUp = chi2Tree(examples, [0, 1], false);
+  assert.equal(depth(bottomUp), 2);
+  assert.ok(examples.every((e) => bottomUp.predict(e) === e[2]));
+});
+
+// The class weights of an example whose missing values are null: at a test on a missing attribute,
+// every branch is followed, weighted by the frequency of its value among the examples reaching it
+function classifyWithMissing(tree, example, examples) {
+  if (tree instanceof DecisionLeaf) return new Map([[tree.result, 1]]);
+  const v = example[tree.attr];
+  if (v !== null) return classifyWithMissing(tree.branches.get(v), example, examples.filter((e) => e[tree.attr] === v));
+  const weights = new Map();
+  for (const [val, sub] of tree.branches) {
+    const reaching = examples.filter((e) => e[tree.attr] === val);
+    if (!reaching.length) continue;
+    for (const [c, w] of classifyWithMissing(sub, example, reaching)) weights.set(c, (weights.get(c) ?? 0) + (w * reaching.length) / examples.length);
+  }
+  return weights;
+}
+
+// 18-Learning-From-Examples/ex_12
+test('ch18_ex12: classification with missing values gives class weights summing to 1', () => {
+  const restaurant = RestaurantDataSet(), tree = DecisionTreeLearner(restaurant), examples = restaurant.examples;
+  for (const e of examples) assert.deepEqual(classifyWithMissing(tree, e, examples), new Map([[tree.predict(e), 1]]));
+  const rng = mulberry32(12);
+  for (const e of examples) {
+    const damaged = [...e], inputs = [...restaurant.inputs];
+    for (let k = 0; k < 3; k++) damaged[inputs.splice(Math.floor(rng() * inputs.length), 1)[0]] = null;
+    const total = [...classifyWithMissing(tree, damaged, examples).values()].reduce((a, b) => a + b, 0);
+    assert.ok(Math.abs(total - 1) < 1e-9, String(total));
+  }
+});
+
+// ID3 with the given attribute selection criterion
+function id3(examples, attrs, criterion) {
+  if (distinct(examples.map((e) => e.at(-1))).length === 1 || !attrs.length) return new DecisionLeaf(examples[0].at(-1));
+  const a = attrs.reduce((x, y) => (criterion(examples, y) > criterion(examples, x) ? y : x));
+  const fork = new DecisionFork(a, a, null);
+  for (const v of distinct(examples.map((e) => e[a]))) fork.add(v, id3(examples.filter((e) => e[a] === v), attrs.filter((b) => b !== a), criterion));
+  return fork;
+}
+
+function gainRatio(examples, attr) {
+  const intrinsic = informationContent(distinct(examples.map((e) => e[attr])).map((v) => examples.filter((e) => e[attr] === v).length));
+  return intrinsic ? gain(examples, attr) / intrinsic : 0;
+}
+
+// 18-Learning-From-Examples/ex_13
+test('ch18_ex13: a unique ID attribute wins on gain but not on gain ratio', () => {
+  const restaurant = RestaurantDataSet();
+  const examples = restaurant.examples.map((e, i) => [i, ...e]), attrs = [0, ...restaurant.inputs.map((i) => i + 1)];
+  assert.equal(id3(examples, attrs, gain).attr, 0);
+  assert.notEqual(id3(examples, attrs, gainRatio).attr, 0);
 });
