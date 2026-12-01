@@ -56,8 +56,9 @@ test('ch25_ex5: the inverse kinematics of the two-link arm has two solutions ins
   const inverse = (x, z) => {
     const rho = Math.hypot(x, z - 60), gamma = Math.atan2(z - 60, x);
     if (rho > 80) return [];
-    const e = 2 * Math.acos(Math.min(1, rho / 80));
-    return [...new Set([e, -e].map((d) => JSON.stringify([Math.round((gamma - d / 2) * 1e12) / 1e12, Math.round(d * 1e12) / 1e12])))].map((k) => JSON.parse(k));
+    // at full reach (up to the rounding of the coordinates) the elbow is straight and the two solutions coincide
+    const e = rho > 80 - 1e-9 ? 0 : 2 * Math.acos(rho / 80);
+    return e === 0 ? [[gamma, 0]] : [[gamma - e / 2, e], [gamma + e / 2, -e]];
   };
   const rng = mulberry32(5);
   for (let i = 0; i < 200; i++) {
