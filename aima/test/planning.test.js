@@ -240,8 +240,9 @@ test('RealWorldPlanningProblem.hierarchicalSearch (Figure 11.5)', () => {
   const walk = new HLA('Walk()', 'At(Home)', 'At(Home)');
   assert.equal(RealWorldPlanningProblem.hierarchicalSearch(new RealWorldPlanningProblem('At(Home)', 'At(Mars)', [walk]),
     recursive, 8), null);
-  assert.notEqual(RealWorldPlanningProblem.hierarchicalSearch(new RealWorldPlanningProblem('At(Home)', 'At(Home)', [walk]),
-    recursive, 8), null);
+  // the goal holds at the start: the empty refinement of Walk is the plan
+  assert.deepEqual(RealWorldPlanningProblem.hierarchicalSearch(new RealWorldPlanningProblem('At(Home)', 'At(Home)', [walk]),
+    recursive, 8), []);
 });
 
 test('AngelicHLA descriptions and reachable sets (Section 11.4.3)', () => {
@@ -282,7 +283,131 @@ test('edge cases: goals already true, no actions, unsolvable problems', () => {
   const none = new PlanningProblem('A', 'B', []);
   assert.deepEqual(none.expandActions(), []);
   assert.equal(new ForwardPlan(none).search(), null);
-  assert.throws(() => none.act('Fly(P1, SFO, JFK)'));
+  assert.throws(() => none.act('Fly(P1, SFO, JFK)'), /Action 'Fly' not found/);
+  assert.throws(() => spareTire().act('PutOn(Spare, Axle)'), /pre-conditions not satisfied/);
   assert.equal(goalTest(['A'], ['A', 'B']), true);
   assert.equal(goalTest([], ['A']), true);
+});
+
+/** The problem of factory with its goals as the initial state. */
+const solvedVersion = (factory) => {
+  const p = factory();
+  return new PlanningProblem(p.goals, p.goals, p.actions, p.domain);
+};
+
+/** A plan of the partial-order planner as a list of actions, without Start and Finish. */
+const popPlan = (problem) => {
+  const planner = new PartialOrderPlanner(problem);
+  if (!planner.execute()) return null;
+  return planner.plan().flatMap((level) => [...level]).map(String).filter((a) => a !== 'Start' && a !== 'Finish');
+};
+
+test('planning edge cases: the problems of the chapter with their goals already true', () => {
+  for (const f of [airCargo, spareTire, threeBlockTower, simpleBlocksWorld]) {
+    const p = solvedVersion(f);
+    assert.ok(p.goalTest(), f.name);
+    const solution = new GraphPlan(solvedVersion(f)).execute();
+    assert.equal(solution[0].length, 1, f.name); // level 0 holds only persistence actions
+    assert.deepEqual(linearize(solution), [], f.name);
+    assert.deepEqual(new Linearize(solvedVersion(f)).execute(), [], f.name);
+    assert.deepEqual(new ForwardPlan(solvedVersion(f)).search(), [], f.name);
+    assert.deepEqual(new BackwardPlan(solvedVersion(f)).search(), [], f.name);
+    assert.deepEqual(popPlan(solvedVersion(f)), [], f.name);
+    assert.deepEqual(CSPlan(solvedVersion(f), 2), [], f.name);
+    assert.deepEqual(SATPlan(solvedVersion(f), 2), [], f.name);
+    const forward = new ForwardPlan(solvedVersion(f));
+    assert.equal(forward.h(forward.initial), 0, f.name);
+  }
+});
+
+test('planning edge cases: goals that no plan reaches', () => {
+  // the cargo cannot fly, the tires cannot go back to the trunk, the table is not a block
+  const grounded = () => {
+    const p = airCargo();
+    return new PlanningProblem(p.initial, p.goals, p.actions.filter((a) => a.name !== 'Fly'));
+  };
+  const trunk = () => {
+    const p = spareTire();
+    return new PlanningProblem(p.initial, 'At(Spare, Trunk) & At(Flat, Trunk)', p.actions);
+  };
+  const table = () => {
+    const p = threeBlockTower();
+    return new PlanningProblem(p.initial, 'On(Table, A)', p.actions);
+  };
+  for (const f of [grounded, trunk, table]) {
+    assert.equal(new GraphPlan(f()).execute(), null, f.name);
+    assert.equal(new Linearize(f()).execute(), null, f.name);
+    assert.equal(new ForwardPlan(f()).search(), null, f.name);
+    assert.equal(new BackwardPlan(f()).search(), null, f.name);
+    const forward = new ForwardPlan(f());
+    assert.equal(forward.h(forward.initial), Infinity, f.name);
+  }
+  for (const f of [trunk, table]) {
+    assert.equal(CSPlan(f(), 2), null, f.name);
+    assert.equal(SATPlan(f(), 3), null, f.name);
+  }
+  const pop = new PartialOrderPlanner(trunk());
+  pop.maxPlanActions = 3;
+  assert.equal(pop.execute(), null);
+  assert.deepEqual(linearize([[]]), []);
+});
+
+test('planning edge cases: doubles tennis with the goal already true, or out of reach', () => {
+  const p = doubleTennisProblem();
+  const done = new PlanningProblem(['Returned(Ball)', 'At(A, LeftNet)', 'At(B, RightNet)', 'Partner(A, B)'], p.goals, p.actions);
+  assert.ok(goalTest(done.goals, done.initial));
+  // without the approaching ball no Hit is ever applicable, so no reachable state returns it
+  const still = new PlanningProblem('At(A, LeftBaseLine) & At(B, RightNet) & Partner(A, B) & Partner(B, A)', p.goals, p.actions);
+  const actions = still.expandActions(), seen = new Set(), stateKeyOf = (s) => [...s].sort().join(' & ');
+  let frontier = [still.initial];
+  while (frontier.length) {
+    const next = [];
+    for (const state of frontier) {
+      if (seen.has(stateKeyOf(state))) continue;
+      seen.add(stateKeyOf(state));
+      assert.ok(!goalTest(still.goals, state));
+      for (const a of actions) if (a.checkPrecond(state, a.args)) next.push(a.act(state, a.args));
+    }
+    frontier = next;
+  }
+  assert.ok(seen.size > 1);
+});
+
+test('hierarchical planning edge cases: empty libraries, unknown HLAs, goals true or out of reach', () => {
+  const empty = { HLA: [], steps: [], precond: [], effect: [] };
+  assert.deepEqual(RealWorldPlanningProblem.refinements(goSFO(), empty), []);
+  assert.deepEqual(RealWorldPlanningProblem.refinements(new HLA('Fly(Home, Mars)'), library1), []);
+  // a library where Go may also be refined into the empty plan
+  const lib = { HLA: [...library1.HLA, 'Go(Home,SFO)'], steps: [...library1.steps, []],
+    precond: [...library1.precond, ['At(Home)']], effect: [...library1.effect, ['At(Home)']] };
+  const problem = (goal) => new RealWorldPlanningProblem('At(Home) & Have(Cash) & Have(Car)', goal, [goSFO()]);
+  const initialPlan = (prob) => [new AngelicNode(prob.initial, null,
+    [new AngelicHLA('Go(Home, SFO)', 'At(Home)', '$+At(SFO) & $-At(Home)')],
+    [new AngelicHLA('Go(Home, SFO)', 'At(Home)', '$+At(SFO) & ~At(Home)')])];
+  const home = problem('At(Home)'), mars = problem('At(Mars)');
+  assert.deepEqual(RealWorldPlanningProblem.hierarchicalSearch(home, lib), []);
+  assert.deepEqual(RealWorldPlanningProblem.angelicSearch(home, lib, initialPlan(home)), []);
+  // without the empty refinement every plan leaves home, so none achieves At(Home)
+  assert.equal(RealWorldPlanningProblem.angelicSearch(home, library1, initialPlan(home)), null);
+  assert.equal(RealWorldPlanningProblem.hierarchicalSearch(mars, lib), null);
+  assert.equal(RealWorldPlanningProblem.angelicSearch(mars, lib, initialPlan(mars)), null);
+});
+
+test('job-shop edge cases: no jobs, a single job, not enough resources', () => {
+  const engine = () => new HLA('AddEngine1', '~Has(C1, E1)', 'Has(C1, E1)', 30, {}, { EngineHoists: 1 });
+  const none = new RealWorldPlanningProblem('Car(C1)', 'Car(C1)', [], [], {});
+  assert.ok(none.goalTest());
+  assert.throws(() => none.act(engine()), /not found/);
+  const e = engine();
+  const one = new RealWorldPlanningProblem('~Has(C1, E1)', 'Has(C1, E1)', [e], [[e]], { EngineHoists: 1 });
+  assert.ok(!one.goalTest());
+  one.act(e);
+  assert.ok(one.goalTest());
+  const f = engine();
+  const noHoist = new RealWorldPlanningProblem('~Has(C1, E1)', 'Has(C1, E1)', [f], [[f]], { EngineHoists: 0 });
+  assert.throws(() => noHoist.act(f), /Not enough usable resources/);
+  const nuts = new HLA('AddWheels1', '~Has(C1, W1)', 'Has(C1, W1)', 30, { LugNuts: 20 }, { WheelStations: 1 });
+  const fewNuts = new RealWorldPlanningProblem('~Has(C1, W1)', 'Has(C1, W1)', [nuts], [[nuts]], { WheelStations: 1, LugNuts: 10 });
+  assert.throws(() => fewNuts.act(nuts), /Not enough consumable resources/);
+  assert.ok(!fewNuts.goalTest());
 });

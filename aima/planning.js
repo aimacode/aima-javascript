@@ -1149,9 +1149,11 @@ export class RealWorldPlanningProblem extends PlanningProblem {
     return null;
   }
 
-  /** The states of a reachable set (a list of lists of states) that satisfy the goals. */
+  /** The states at the end of a reachable set (a list of lists of states, one per step)
+   * that satisfy the goals: Figure 11.8 intersects REACH(s, plan), the states reachable
+   * after the whole plan, with the goal, not the states met along the way. */
   intersectsGoal(reachableSet) {
-    return reachableSet.flat().filter((y) => this.goals.every((g) => y.includes(g)));
+    return reachableSet[reachableSet.length - 1].filter((y) => this.goals.every((g) => y.includes(g)));
   }
 
   /** The reachable sets of the steps of a description, from reachableSet[0] [Section 11.4.3]. */

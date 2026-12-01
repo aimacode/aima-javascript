@@ -99,6 +99,11 @@ test('ch10_ex10: levels 0, 1, 2 of the air-cargo planning graph', () => {
   assert.ok(!l2.has('At(C1, JFK)'));
   g.expandGraph();
   assert.ok(g.levels[3].currentState.includes('At(C1, JFK)'));
+  // Load(C1, P1, SFO) deletes At(C1, SFO), which persists from level 0 (inconsistent
+  // support), every literal is mutex with its negation, independent literals are not
+  assert.ok(g.levels[1].stateMutexes.has('At(C1, SFO)\nIn(C1, P1)'));
+  assert.ok(g.levels[1].stateMutexes.has('At(C1, SFO)\nNotAt(C1, SFO)'));
+  assert.ok(!g.levels[1].stateMutexes.has('At(C1, SFO)\nAt(C2, JFK)'));
   for (const level of g.levels.slice(1)) {
     for (const pair of level.stateMutexes) {
       const [a, b] = pair.split('\n');
