@@ -1,0 +1,183 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  seed, Agent, Thing, Environment, XYEnvironment, Direction, Wall, Obstacle, Dirt,
+  VacuumEnvironment, TrivialVacuumEnvironment, TableDrivenAgentProgram, RandomAgentProgram,
+  SimpleReflexAgentProgram, ModelBasedReflexAgentProgram, RandomVacuumAgent, TableDrivenVacuumAgent,
+  ReflexVacuumAgent, ModelBasedVacuumAgent, compareAgents, locA, locB,
+} from '../agents.js';
+
+const allClean = { '0,0': 'Clean', '1,0': 'Clean' };
+
+function dirtyWorld(agent, location = locA) {
+  const env = new TrivialVacuumEnvironment();
+  env.status = { [locA]: 'Dirty', [locB]: 'Dirty' };
+  env.addThing(agent, location);
+  return env;
+}
+
+test('TableDrivenAgentProgram follows the percept sequence', () => {
+  const table = new Map([
+    [JSON.stringify([[locB, 'Dirty']]), 'Suck'],
+    [JSON.stringify([[locB, 'Dirty'], [locB, 'Clean']]), 'Left'],
+    [JSON.stringify([[locB, 'Dirty'], [locB, 'Clean'], [locA, 'Dirty']]), 'Suck'],
+  ]);
+  const env = dirtyWorld(new Agent(TableDrivenAgentProgram(table)), locB);
+  env.run(1);
+  assert.deepEqual(env.status, { '0,0': 'Dirty', '1,0': 'Clean' });
+  env.run(1);
+  assert.deepEqual(env.status, { '0,0': 'Dirty', '1,0': 'Clean' });
+  env.run(1);
+  assert.deepEqual(env.status, allClean);
+  // a sequence that is not in the table gives no action
+  assert.equal(TableDrivenAgentProgram(table)([locA, 'Clean']), null);
+});
+
+test('TableDrivenVacuumAgent cleans both squares', () => {
+  const env = dirtyWorld(TableDrivenVacuumAgent());
+  env.run(3);
+  assert.deepEqual(env.status, allClean);
+  assert.equal(env.agents[0].performance, 19);
+});
+
+test('ReflexVacuumAgent (Figure 2.8)', () => {
+  const a = ReflexVacuumAgent();
+  assert.equal(a.program([locA, 'Clean']), 'Right');
+  assert.equal(a.program([locB, 'Clean']), 'Left');
+  assert.equal(a.program([locA, 'Dirty']), 'Suck');
+  const env = dirtyWorld(ReflexVacuumAgent());
+  env.run(3);
+  assert.deepEqual(env.status, allClean);
+  assert.equal(env.agents[0].performance, 19);
+});
+
+test('RandomAgentProgram and RandomVacuumAgent eventually clean', () => {
+  seed(1);
+  const program = RandomAgentProgram(['Right', 'Left', 'Suck', 'NoOp']);
+  for (let i = 0; i < 20; i++) assert.ok(['Right', 'Left', 'Suck', 'NoOp'].includes(program(null)));
+  for (const agent of [new Agent(program), RandomVacuumAgent()]) {
+    const env = dirtyWorld(agent);
+    env.run();
+    assert.deepEqual(env.status, allClean);
+  }
+});
+
+test('SimpleReflexAgentProgram (Figure 2.10) acts on the matching rule', () => {
+  const rules = [
+    { matches: (s) => s.status === 'Dirty', action: 'Suck' },
+    { matches: (s) => s.location === 'A', action: 'Right' },
+    { matches: (s) => s.location === 'B', action: 'Left' },
+  ];
+  const program = SimpleReflexAgentProgram(rules, ([location, status]) => ({ location, status }));
+  assert.equal(program(['A', 'Dirty']), 'Suck');
+  assert.equal(program(['A', 'Clean']), 'Right');
+  assert.equal(program(['B', 'Clean']), 'Left');
+});
+
+test('ModelBasedReflexAgentProgram (Figure 2.12) updates its state with the last action', () => {
+  const seen = [];
+  const update = (state, action, percept, model) => {
+    seen.push(action);
+    const s = { ...(state ?? model), [percept[0]]: percept[1], at: percept[0] };
+    return s;
+  };
+  const rules = [
+    { matches: (s) => s.A === 'Clean' && s.B === 'Clean', action: 'NoOp' },
+    { matches: (s) => s[s.at] === 'Dirty', action: 'Suck' },
+    { matches: (s) => s.at === 'A', action: 'Right' },
+    { matches: (s) => s.at === 'B', action: 'Left' },
+  ];
+  const program = ModelBasedReflexAgentProgram(rules, update, { A: null, B: null });
+  assert.equal(program(['A', 'Dirty']), 'Suck');
+  assert.equal(program(['A', 'Clean']), 'Right');
+  assert.equal(program(['B', 'Clean']), 'NoOp');
+  assert.deepEqual(seen, [null, 'Suck', 'Right']);
+});
+
+test('ModelBasedVacuumAgent stops when both squares are clean', () => {
+  const env = dirtyWorld(ModelBasedVacuumAgent());
+  env.run(10);
+  assert.deepEqual(env.status, allClean);
+  assert.equal(env.agents[0].performance, 19);
+});
+
+test('Environment.run is the environment simulator', () => {
+  class Counter extends Environment {
+    percept(agent) { return this.things.length; }
+    executeAction(agent, action) { agent.performance += action; if (agent.performance >= 5) agent.alive = false; }
+  }
+  const env = new Counter();
+  const agent = new Agent((n) => n);
+  env.addThing(new Thing(), 0);
+  env.addThing(agent, 0);
+  assert.equal(env.agents.length, 1);
+  assert.equal(env.things.length, 2);
+  env.run(100);
+  // 2 per step until the agent dies after the third step
+  assert.equal(agent.performance, 6);
+  assert.ok(env.isDone());
+  assert.equal(env.listThingsAt(0, Agent).length, 1);
+  env.deleteThing(agent);
+  assert.equal(env.agents.length, 0);
+});
+
+test('Agent requires a program', () => {
+  assert.throws(() => new Agent());
+  assert.equal(new Agent((p) => p).program(5), 5);
+});
+
+test('Direction turns and moves', () => {
+  const d = new Direction(Direction.R);
+  assert.equal(d.add(Direction.L).direction, 'up');
+  assert.equal(d.add(Direction.R).direction, 'down');
+  assert.deepEqual(new Direction('up').moveForward([0, 0]), [0, -1]);
+  assert.deepEqual(new Direction('left').moveForward([1, 0]), [0, 0]);
+});
+
+test('XYEnvironment moves, bumps and perceives nearby things', () => {
+  seed(2);
+  const env = new XYEnvironment(5, 5);
+  const agent = new Agent(() => 'Forward');
+  agent.direction = new Direction(Direction.R);
+  env.addThing(agent, [1, 1]);
+  env.addThing(new Obstacle(), [3, 1]);
+  env.step();
+  assert.deepEqual(agent.location, [2, 1]);
+  env.step();
+  assert.ok(agent.bump);
+  assert.deepEqual(agent.location, [2, 1]);
+  assert.equal(env.percept(agent).length, 2);
+  env.addThing(new Thing(), [7, 7]);
+  assert.equal(env.things.length, 2);
+  const loc = env.defaultLocation(new Thing());
+  assert.ok(env.isInbounds(loc) && !env.someThingsAt(loc, Obstacle));
+});
+
+test('VacuumEnvironment and TrivialVacuumEnvironment (vacuum world)', () => {
+  const env = new VacuumEnvironment(5, 5);
+  assert.ok(env.someThingsAt([0, 2], Wall) && env.someThingsAt([4, 4], Wall));
+  const actions = ['Forward', 'Suck', 'Forward', 'Forward'];
+  const percepts = [];
+  const agent = new Agent((p) => { percepts.push(p); return actions.shift() ?? 'NoOp'; });
+  agent.direction = new Direction(Direction.R);
+  env.addThing(agent, [1, 1]);
+  env.addThing(new Dirt(), [2, 1]);
+  env.run(5);
+  assert.deepEqual(percepts, [['Clean', 'None'], ['Dirty', 'None'], ['Clean', 'None'], ['Clean', 'None'], ['Clean', 'Bump']]);
+  assert.equal(agent.performance, 100 - 4);
+  assert.equal(env.listThingsAt([2, 1], Dirt).length, 0);
+
+  seed(3);
+  const trivial = new TrivialVacuumEnvironment();
+  trivial.addThing(ModelBasedVacuumAgent());
+  assert.ok([locA, locB].includes(trivial.agents[0].location));
+  trivial.run();
+  assert.deepEqual(trivial.status, allClean);
+});
+
+test('compareAgents: the model-based agent beats the reflex one', () => {
+  seed(4);
+  const [[, model], [, reflex]] = compareAgents(() => new TrivialVacuumEnvironment(),
+    [ModelBasedVacuumAgent, ReflexVacuumAgent], 10, 100);
+  assert.ok(model > reflex);
+});
