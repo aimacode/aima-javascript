@@ -19,3 +19,18 @@ test('PriorityQueue pops the smallest key first, FIFO on ties', () => {
   for (const x of [{ k: 3, n: 'a' }, { k: 1, n: 'b' }, { k: 3, n: 'c' }, { k: 2, n: 'd' }]) q.push(x);
   assert.deepEqual([q.pop(), q.pop(), q.pop(), q.pop()].map((x) => x.n), ['b', 'd', 'a', 'c']);
 });
+
+test('utils edge cases: empty input, ties, a single element', () => {
+  assert.equal(argmax([]), undefined);
+  assert.equal(argmin([]), undefined);
+  assert.equal(argmax(['ab', 'cd', 'e'], (s) => s.length), 'ab');
+  assert.equal(argmin(['ab', 'c', 'd'], (s) => s.length), 'c');
+  assert.equal(argmax([-Infinity]), -Infinity);
+  assert.equal(new FIFOQueue().length, 0);
+  const q = new PriorityQueue();
+  assert.equal(q.length, 0);
+  q.push(7);
+  assert.equal(q.pop(), 7);
+  assert.equal(q.length, 0);
+  assert.throws(() => q.pop());
+});

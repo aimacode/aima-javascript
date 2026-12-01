@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  seed, Problem, Node, KeyedPriorityQueue, GraphProblem, GraphProblemStochastic, UndirectedGraph,
+  seed, Problem, Node, KeyedPriorityQueue, Graph, GraphProblem, GraphProblemStochastic, UndirectedGraph,
   romaniaMap, vacuumWorld, oneDimStateSpace, EightPuzzle, NQueensProblem, TravelingSalesman, PourProblem,
   GridProblem, PeakFindingProblem, directions4, directions8, SimpleProblemSolvingAgentProgram,
   breadthFirstTreeSearch, depthFirstTreeSearch, breadthFirstGraphSearch, depthFirstGraphSearch,
@@ -339,4 +339,72 @@ test('LRTAStarAgent (Figure 4.23) learns its way to the goal', () => {
   assert.equal(agent.program('State_5'), null);
   assert.equal(agent.H.get('State_3'), 5);
   assert.equal(new LRTAStarAgent(lrtaProblem()).program('State_4'), 'Left');
+});
+
+// ______________________________________________________________________________
+// Edge cases
+
+const deadEnd = () => {
+  const g = new Graph({ A: { B: 1 }, B: {}, C: {} });
+  g.locations = { A: [0, 0], B: [1, 0], C: [2, 0] };
+  return new GraphProblem('A', 'C', g);
+};
+
+test('search edge cases: the start is already a goal', () => {
+  const solved = () => new GraphProblem('Arad', 'Arad', romaniaMap);
+  for (const search of [breadthFirstTreeSearch, depthFirstTreeSearch, breadthFirstGraphSearch, depthFirstGraphSearch,
+    uniformCostSearch, uniformCostTreeSearch, iterativeDeepeningSearch, bidirectionalBreadthFirstSearch, astarSearch,
+    astarTreeSearch, iterativeDeepeningAstarSearch, recursiveBestFirstSearch, (p) => smaStarSearch(p, 3),
+    (p) => depthLimitedSearch(p, 0), (p) => greedyBestFirstGraphSearch(p, (n) => p.h(n))]) {
+    const node = search(solved());
+    assert.equal(node.state, 'Arad');
+    assert.equal(node.depth, 0);
+    assert.equal(node.pathCost, 0);
+  }
+  assert.equal(bidirectionalSearch(solved()), 0);
+  const goal = [1, 2, 3, 4, 5, 6, 7, 8, 0];
+  assert.ok(new EightPuzzle(goal).checkSolvability(goal));
+  assert.equal(new EightPuzzle(goal).h(new Node(goal)), 0);
+  assert.equal(breadthFirstGraphSearch(new PourProblem([0, 4], [4], [3, 5])).depth, 0);
+  assert.equal(astarSearch(new GridProblem([1, 1], [1, 1], 3, 3)).pathCost, 0);
+  assert.equal(new LRTAStarAgent(new OnlineSearchProblem('State_5', 'State_5', oneDimStateSpace)).program('State_5'), null);
+  assert.equal(new OnlineDFSAgent(new OnlineSearchProblem('State_5', 'State_5', oneDimStateSpace)).program('State_5'), null);
+});
+
+test('search edge cases: no solution and depth limit 0', () => {
+  for (const search of [breadthFirstTreeSearch, depthFirstTreeSearch, breadthFirstGraphSearch, depthFirstGraphSearch,
+    uniformCostSearch, iterativeDeepeningSearch, astarSearch, iterativeDeepeningAstarSearch, recursiveBestFirstSearch,
+    (p) => smaStarSearch(p, 10), (p) => depthLimitedSearch(p, 5)]) {
+    assert.equal(search(deadEnd()), null);
+  }
+  assert.equal(bidirectionalSearch(deadEnd()), Infinity);
+  assert.equal(depthLimitedSearch(romania(), 0), 'cutoff');
+  assert.equal(depthLimitedSearch(deadEnd(), 1), 'cutoff');
+  assert.equal(depthLimitedSearch(deadEnd(), 2), null);
+  assert.equal(new NQueensProblem(3).actions([0, 2, -1]).length, 0);
+  assert.equal(depthFirstTreeSearch(new NQueensProblem(3)), null);
+  assert.deepEqual(depthFirstTreeSearch(new NQueensProblem(1)).state, [0]);
+  assert.equal(astarSearch(new GridProblem([0, 0], [2, 0], 3, 3, [[1, 0], [1, 1], [1, 2]])), null);
+  assert.equal(breadthFirstGraphSearch(new PourProblem([0, 0], [1], [2, 4])), null);
+  assert.equal(andOrGraphSearch(new GraphProblemStochastic('State_1', ['State_9'], vacuumWorld)), null);
+});
+
+test('search edge cases: a single city, ties, one state, zero generations', () => {
+  const one = new TravelingSalesman(new Map([['a', [0, 0]]]), ['a']);
+  const tour = astarSearch(one);
+  assert.deepEqual(tour.state, ['a', 'a']);
+  assert.equal(tour.pathCost, 0);
+  // equal costs: the first path generated wins
+  const tie = new GraphProblem('S', 'G', new Graph({ S: { A: 1, B: 1 }, A: { G: 1 }, B: { G: 1 }, G: {} }));
+  assert.deepEqual(uniformCostSearch(tie).pathStates(), ['S', 'A', 'G']);
+  seed(7);
+  const single = new PeakFindingProblem([0, 0], [[5]]);
+  assert.deepEqual(single.actions([0, 0]), []);
+  assert.deepEqual(hillClimbing(single), [0, 0]);
+  assert.deepEqual(stochasticHillClimbing(single), [0, 0]);
+  assert.deepEqual(localBeamSearch(single, 1), [0, 0]);
+  assert.deepEqual(simulatedAnnealing(peaks(), () => 0), [0, 0]);
+  const population = [[0, 0], [1, 1], [1, 0]];
+  assert.deepEqual(geneticAlgorithm(population, (x) => x[0] + x[1], [0, 1], null, 0), [1, 1]);
+  assert.deepEqual(initPopulation(0, [0, 1], 3), []);
 });

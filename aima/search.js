@@ -340,6 +340,7 @@ export function bidirectionalBreadthFirstSearch(problem) {
  * algorithm of Holte et al. (2016): the cost of an optimal path, Infinity if none.
  * The backward heuristic is problem.h with initial and goal swapped. */
 export function bidirectionalSearch(problem) {
+  if (problem.goalTest(problem.initial)) return 0;
   const e = problem instanceof GraphProblem ? problem.findMinEdge() : 0;
   const reversed = Object.create(problem);
   reversed.initial = problem.goal; reversed.goal = problem.initial;
@@ -441,7 +442,8 @@ export function recursiveBestFirstSearch(problem, h = null) {
     for (;;) {
       successors.sort((a, b) => a.f - b.f);
       const best = successors[0];
-      if (best.f > flimit) return [null, best.f];
+      // a dead end (f = Infinity) fails even when flimit is Infinity
+      if (best.f > flimit || best.f === Infinity) return [null, best.f];
       const alternative = successors.length > 1 ? successors[1].f : Infinity;
       let result;
       [result, best.f] = rbfs(best, Math.min(flimit, alternative));

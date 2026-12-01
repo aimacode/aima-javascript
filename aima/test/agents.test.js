@@ -4,7 +4,7 @@ import {
   seed, Agent, Thing, Environment, XYEnvironment, Direction, Wall, Obstacle, Dirt,
   VacuumEnvironment, TrivialVacuumEnvironment, TableDrivenAgentProgram, RandomAgentProgram,
   SimpleReflexAgentProgram, ModelBasedReflexAgentProgram, RandomVacuumAgent, TableDrivenVacuumAgent,
-  ReflexVacuumAgent, ModelBasedVacuumAgent, compareAgents, locA, locB,
+  ReflexVacuumAgent, ModelBasedVacuumAgent, compareAgents, locA, locB, ruleMatch,
 } from '../agents.js';
 
 const allClean = { '0,0': 'Clean', '1,0': 'Clean' };
@@ -180,4 +180,35 @@ test('compareAgents: the model-based agent beats the reflex one', () => {
   const [[, model], [, reflex]] = compareAgents(() => new TrivialVacuumEnvironment(),
     [ModelBasedVacuumAgent, ReflexVacuumAgent], 10, 100);
   assert.ok(model > reflex);
+});
+
+test('agents edge cases: empty table, clean world, no steps, no agents', () => {
+  assert.equal(TableDrivenAgentProgram(new Map())([locA, 'Dirty']), null);
+  // no matching rule: ruleMatch gives null and the reflex program has no action to take
+  assert.equal(ruleMatch('x', []), null);
+  assert.throws(() => SimpleReflexAgentProgram([], (p) => p)('x'), TypeError);
+  assert.equal(RandomAgentProgram(['NoOp'])(null), 'NoOp');
+  const clean = (agent) => {
+    const env = new TrivialVacuumEnvironment();
+    env.status = { ...allClean };
+    env.addThing(agent, locA);
+    return env;
+  };
+  // in a clean world the reflex agent only pays for moving, the model-based one stops
+  const reflex = clean(ReflexVacuumAgent());
+  reflex.run(4);
+  assert.equal(reflex.agents[0].performance, -4);
+  const model = clean(ModelBasedVacuumAgent());
+  model.run(4);
+  assert.equal(model.agents[0].performance, -1);
+  // zero steps change nothing, an environment without agents is done
+  const idle = dirtyWorld(ReflexVacuumAgent());
+  idle.run(0);
+  assert.deepEqual(idle.status, { '0,0': 'Dirty', '1,0': 'Dirty' });
+  assert.equal(idle.agents[0].performance, 0);
+  assert.ok(new TrivialVacuumEnvironment().isDone());
+  // a single environment and a single agent factory
+  seed(5);
+  const [[, score]] = compareAgents(() => new TrivialVacuumEnvironment(), [ModelBasedVacuumAgent], 1, 10);
+  assert.ok([-1, 9, 19].includes(score));
 });
