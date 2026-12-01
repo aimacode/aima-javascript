@@ -1009,6 +1009,7 @@ export class OnlineDFSAgent {
     this.problem = problem;
     this.s = null; this.a = null;
     this.untried = new Map(); this.unbacktracked = new Map(); this.result = new Map();
+    this.backtracking = false;
   }
   program(percept) {
     const s1 = this.updateState(percept), k1 = stateKey(s1);
@@ -1017,14 +1018,18 @@ export class OnlineDFSAgent {
       if (!this.untried.has(k1)) { this.untried.set(k1, [...this.problem.actions(s1)]); this.unbacktracked.set(k1, []); }
       if (this.s !== null) {
         this.result.set(stateKey([this.s, this.a]), [this.s, this.a, s1]);
-        this.unbacktracked.get(k1).unshift(this.s);
+        // a move made to backtrack is not a new step forward, or the agent would go back and
+        // forth between two states
+        if (!this.backtracking) this.unbacktracked.get(k1).unshift(this.s);
       }
+      this.backtracking = false;
       if (!this.untried.get(k1).length) {
         if (!this.unbacktracked.get(k1).length) this.a = null;
         else {
           const back = stateKey(this.unbacktracked.get(k1).shift());
+          this.a = null;
           for (const [s, b, r] of this.result.values()) {
-            if (stateKey(s) === k1 && stateKey(r) === back) { this.a = b; break; }
+            if (stateKey(s) === k1 && stateKey(r) === back) { this.a = b; this.backtracking = true; break; }
           }
         }
       } else this.a = this.untried.get(k1).pop();

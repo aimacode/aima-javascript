@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Rules, Lexicon, Grammar, ProbRules, ProbLexicon, ProbGrammar, Chart, CYKParse } from '../nlp.js';
 import { expr, FolKB, folBcAsk } from '../logic.js';
+import { words } from '../nlp.js';
+import { openData, mulberry32 } from '../learning.js';
 
 const close = (a, b, tol = 1e-12) => assert.ok(Math.abs(a - b) <= tol, `${a} != ${b}`);
 
@@ -161,4 +163,76 @@ test('ch23_ex14: an augmented grammar, as definite clauses, accepts exactly a^n 
     assert.ok(!accepts('a'.repeat(k + 1) + 'b'.repeat(k - 1) + 'c'.repeat(k)));
     assert.ok(!accepts('a'.repeat(k) + 'c'.repeat(k) + 'b'.repeat(k)));
   }
+});
+
+// The probability that start generates the words, for a PCFG {lhs: [[rhs, p], ...]} whose symbols
+// with no rules are words (empty right-hand sides allowed): the inside algorithm
+function insideProbability(rules, start, sentence) {
+  const nullable = new Set();
+  for (;;) {
+    const fresh = Object.entries(rules).filter(([lhs, alts]) => !nullable.has(lhs) && alts.some(([rhs]) => rhs.every((x) => nullable.has(x))));
+    if (!fresh.length) break;
+    for (const [lhs] of fresh) nullable.add(lhs);
+  }
+  const memo = new Map();
+  const inside = (symbol, i, j) => {
+    if (!(symbol in rules)) return j === i + 1 && sentence[i] === symbol ? 1 : 0;
+    const k = `${symbol},${i},${j}`;
+    if (!memo.has(k)) memo.set(k, rules[symbol].reduce((s, [rhs, p]) => s + p * sequence(rhs, i, j), 0));
+    return memo.get(k);
+  };
+  const sequence = (rhs, i, j) => {
+    if (!rhs.length) return i === j ? 1 : 0;
+    let total = 0;
+    for (let k = i; k <= j; k++) {
+      if (k === i && !nullable.has(rhs[0])) continue;
+      if (k === j && !rhs.slice(1).every((x) => nullable.has(x))) continue;
+      const first = inside(rhs[0], i, k);
+      if (first) total += first * sequence(rhs.slice(1), k, j);
+    }
+    return total;
+  };
+  return inside(start, 0, sentence.length);
+}
+
+// 23-Natural-Language-For-Communication/ex_2
+test('ch23_ex2: the PCFG made from an HMM gives each string its forward probability', () => {
+  const prior = { A: 0.6, B: 0.4 }, T = { A: { A: 0.7, B: 0.3 }, B: { A: 0.2, B: 0.8 } };
+  const O = { A: { x: 0.9, y: 0.1 }, B: { x: 0.3, y: 0.7 } };
+  // S -> N_s with the prior; N_s -> w N_t emits w and moves to t; N_s -> w emits the last word
+  const rules = { S: ['A', 'B'].map((s) => [[`N_${s}`], prior[s]]) };
+  for (const s of ['A', 'B']) {
+    rules[`N_${s}`] = [...['x', 'y'].flatMap((w) => ['A', 'B'].map((t) => [[w, `N_${t}`], O[s][w] * T[s][t]])),
+      ...['x', 'y'].map((w) => [[w], O[s][w]])];
+  }
+  for (let n = 1; n <= 4; n++) {
+    for (let m = 0; m < 2 ** n; m++) {
+      const sentence = Array.from({ length: n }, (_, k) => ((m >> k) & 1 ? 'y' : 'x'));
+      let f = ['A', 'B'].map((s) => prior[s] * O[s][sentence[0]]);
+      for (const w of sentence.slice(1)) f = ['A', 'B'].map((t) => f.reduce((acc, fi, i) => acc + fi * T['AB'[i]][t], 0) * O[t][w]);
+      close(insideProbability(rules, 'S', sentence), f[0] + f[1], 1e-12);
+    }
+  }
+});
+
+// 23-Natural-Language-For-Communication/ex_20
+test('ch23_ex20: the most probable order of four-word phrases under a bigram model recovers many', () => {
+  const text = words(openData('EN-text/pride.txt')), train = text.slice(0, 100000), heldOut = text.slice(100000);
+  const bigrams = new Map(), unigrams = new Map();
+  for (let i = 0; i < train.length; i++) {
+    unigrams.set(train[i], (unigrams.get(train[i]) ?? 0) + 1);
+    if (i) { const k = `${train[i - 1]} ${train[i]}`; bigrams.set(k, (bigrams.get(k) ?? 0) + 1); }
+  }
+  const V = unigrams.size + 1;
+  const logp = (seq) => seq.slice(1).reduce((s, b, i) => s + Math.log(((bigrams.get(`${seq[i]} ${b}`) ?? 0) + 1) / ((unigrams.get(seq[i]) ?? 0) + V)), 0);
+  const perms = (xs) => (xs.length <= 1 ? [xs] : xs.flatMap((x, i) => perms([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p])));
+  const rng = mulberry32(20);
+  let recovered = 0;
+  for (let k = 0; k < 100; k++) {
+    const s = Math.floor(rng() * (heldOut.length - 4)), phrase = heldOut.slice(s, s + 4);
+    const best = perms(phrase).reduce((a, b) => (logp(b) > logp(a) ? b : a));
+    if (best.join(' ') === phrase.join(' ')) recovered += 1;
+  }
+  // six times the 1 in 24 of a random order
+  assert.ok(recovered >= 25, String(recovered));
 });

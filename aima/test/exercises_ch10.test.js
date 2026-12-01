@@ -4,6 +4,7 @@ import {
   Action, PlanningProblem, airCargo, threeBlockTower, spareTire, haveCakeAndEatCakeToo, simpleBlocksWorld, blocksWorld,
   ForwardPlan, Graph, GraphPlan, linearize, PartialOrderPlanner,
 } from '../planning.js';
+import { expr, ttEntails, dpllSatisfiable } from '../logic.js';
 
 // Execute the plan on the problem; check every precondition on the way and return the states
 function execute(problem, plan) {
@@ -170,4 +171,43 @@ test('ch10_ex5: Shakey puts Box2 in Room2', () => {
   for (const a of plan) p.act(String(a));
   assert.ok(p.goalTest());
   assert.equal(plan.length, 4);
+});
+
+// 10-Classical-Planning/ex_16
+test('ch10_ex16: an illegal Shoot leaves the state unchanged under the successor-state axioms', () => {
+  const axioms = '(HaveArrow1 <=> (HaveArrow0 & ~Shoot0)) & (WumpusAlive1 <=> (WumpusAlive0 & ~(Shoot0 & HaveArrow0)))';
+  assert.ok(ttEntails(expr(`${axioms} & ~HaveArrow0 & Shoot0 & WumpusAlive0`), expr('~HaveArrow1 & WumpusAlive1')));
+});
+
+// One SAT call: states S_x_t and actions A_x_t, with the goal holding at some step up to tMax
+function satPlanDisjunctive(transitions, init, goal, tMax) {
+  const states = Object.keys(transitions).sort();
+  const actions = [...new Set(Object.values(transitions).flatMap((d) => Object.keys(d)))].sort();
+  const s = (x, t) => `S_${x}_${t}`, a = (x, t) => `A_${x}_${t}`;
+  const pairs = (xs) => xs.flatMap((x, i) => xs.slice(i + 1).map((y) => [x, y]));
+  const clauses = [s(init, 0), ...states.filter((x) => x !== init).map((x) => `~${s(x, 0)}`)];
+  for (let t = 0; t < tMax; t++) {
+    clauses.push(`(${actions.map((x) => a(x, t)).join(' | ')})`);
+    clauses.push(...pairs(actions).map(([x, y]) => `(~${a(x, t)} | ~${a(y, t)})`));
+    for (const x of states) {
+      for (const act of actions) {
+        clauses.push(act in transitions[x] ? `(~${s(x, t)} | ~${a(act, t)} | ${s(transitions[x][act], t + 1)})` : `(~${s(x, t)} | ~${a(act, t)})`);
+      }
+    }
+    clauses.push(...pairs(states).map(([x, y]) => `(~${s(x, t + 1)} | ~${s(y, t + 1)})`));
+  }
+  clauses.push(`(${Array.from({ length: tMax + 1 }, (_, t) => s(goal, t)).join(' | ')})`);
+  const model = dpllSatisfiable(clauses.join(' & '));
+  if (!model) return null;
+  return Array.from({ length: tMax }, (_, t) => actions.find((x) => model[a(x, t)]));
+}
+
+// 10-Classical-Planning/ex_18
+test('ch10_ex18: one SAT call with a disjunctive goal returns a plan reaching the goal within T_max', () => {
+  const transitions = { A: { Left: 'A', Right: 'B' }, B: { Left: 'A', Right: 'C' }, C: { Left: 'B', Right: 'C' } };
+  const plan = satPlanDisjunctive(transitions, 'A', 'C', 4), visited = ['A'];
+  let state = 'A';
+  for (const action of plan) { state = transitions[state][action]; visited.push(state); }
+  assert.ok(visited.includes('C'));
+  assert.equal(satPlanDisjunctive(transitions, 'A', 'C', 1), null);
 });

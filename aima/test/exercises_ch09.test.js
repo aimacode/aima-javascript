@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   Expr, expr, unify, subst, equal, conjuncts, disjuncts, negateLiteral, FolKB, folFcAsk, folBcAsk, crimeKb, folToCnf,
   folResolution, folResolvents, canonicalClause, demodulate, parseDefiniteClause, standardizeVariables, isVariable,
+  subsumes,
 } from '../logic.js';
 
 // unify the pair; when it succeeds the substitution makes the two sentences identical
@@ -299,4 +300,36 @@ test('ch09_ex29: resolution proves (A) from (B) but not (B) from (A)', () => {
   const a = 'ForAll(x, Exists(y, Geq(x, y)))', b = 'Exists(y, ForAll(x, Geq(x, y)))';
   assert.ok(refute(clausesOf(b, `~${a}`)));
   assert.ok(!refute(clausesOf(a, `~${b}`), 500));
+});
+
+// Every term obtained from term by replacing some subterms with fresh variables
+function generalizations(term, fresh) {
+  const options = [new Expr(`v${fresh.n++}`)];
+  if (term instanceof Expr && term.args.length) {
+    let combos = [[]];
+    for (const a of term.args) combos = combos.flatMap((c) => generalizations(a, fresh).map((g) => [...c, g]));
+    options.push(...combos.map((args) => new Expr(term.op, ...args)));
+  } else options.push(term);
+  return options;
+}
+
+// 9-Inference-In-First-Order-Logic/ex_6
+test('ch09_ex6: the subsumption lattice of Employs(Mother(John), Father(Richard))', () => {
+  const base = expr('Employs(Mother(John), Father(Richard))'), fresh = { n: 0 };
+  let combos = [[]];
+  for (const a of base.args) combos = combos.flatMap((c) => generalizations(a, fresh).map((g) => [...c, g]));
+  const lattice = combos.map((args) => new Expr(base.op, ...args));
+  assert.equal(lattice.length, 9);
+  for (const node of lattice) {
+    assert.notEqual(unify(node, base, {}), null);
+    assert.ok(subsumes(node, base));
+  }
+  for (const p of lattice) {
+    for (const c of lattice) {
+      if (p !== c && subsumes(p, c) && !subsumes(c, p)) assert.notEqual(unify(p, c, {}), null);
+    }
+  }
+  const top = lattice.filter((n) => lattice.every((m) => subsumes(n, m)));
+  assert.equal(top.length, 1);
+  assert.ok(top[0].args.every((a) => !a.args.length && isVariable(a)));
 });
