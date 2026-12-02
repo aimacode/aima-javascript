@@ -385,7 +385,10 @@ test('ch18_ex32: cross-validation chooses the number of hidden units of least va
   const tried = learner.sizes.slice(0, -1).filter((s, i, xs) => xs.indexOf(s) === i), chosen = learner.sizes.at(-1);
   const errV = tried.map((s) => crossValidation(learner, data, s, 4, 1, noShuffle)[1]);
   assert.equal(chosen, tried[errV.indexOf(Math.min(...errV))]);
-  assert.fail('PIN32 ' + JSON.stringify([tried, errV, chosen]));
+  // the errors that mulberry32 gives with these seeds; the book fixes no outcome
+  assert.deepEqual(tried, [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(errV, [0.5000000000000001, 0.6666666666666667, 0.6666666666666667, 0.5833333333333335, 0.25, 0.41666666666666674]);
+  assert.equal(chosen, 5);
 });
 
 // 18-Learning-From-Examples/ex_33

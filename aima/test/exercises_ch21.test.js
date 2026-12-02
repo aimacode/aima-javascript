@@ -186,7 +186,8 @@ test('ch21_ex7: tabular and linear direct utility estimation on 10x10 worlds', (
   }
   // U = theta0 + theta1 x + theta2 y fits the tabular estimates when the goal is in a corner only
   assert.ok(residual.corner < residual.centre / 4, JSON.stringify(residual));
-  assert.fail('PIN7 ' + JSON.stringify(residual));
+  // the residuals that mulberry32 gives with this seed; the book fixes no outcome
+  assert.deepEqual(residual, { corner: 0.002279157392112793, centre: 0.01015627514270162 });
 });
 
 /** A 10x10 world with deterministic moves, reward r per step and the given terminals. */
@@ -302,5 +303,9 @@ test('ch21_ex9: TD self-play learns a tic-tac-toe evaluation that beats an untra
   const [learnedX, learnedO] = learnedResults.map((r) => r[2]), [untrainedX, untrainedO] = untrainedResults.map((r) => r[2]);
   assert.equal(learnedX, 0);
   assert.ok(learnedX + learnedO < untrainedX + untrainedO, `${learnedX + learnedO} ${untrainedX + untrainedO}`);
-  assert.fail('PIN9 ' + JSON.stringify([weights, learnedResults, untrainedResults]));
+  // the weights and the games that mulberry32 gives with this seed; the book fixes no outcome
+  assert.deepEqual(weights, [0.004180542885824114, 0.10071354755475531, 0.33241521310116123, -0.15343450923726404,
+    0.5790564008398837, -0.11662348608496145, 0.058702530714642834, -1.191511725445082]);
+  assert.deepEqual(learnedResults, [[98, 2, 0], [87, 13, 0]]);
+  assert.deepEqual(untrainedResults, [[95, 3, 2], [72, 18, 10]]);
 });
