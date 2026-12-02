@@ -14,6 +14,17 @@ npm test              # run the tests of the library
 
 Each module can then be imported directly, e.g., `import { astarSearch } from './aima/search.js'`.
 
+## Visualizations
+
+The visualizations are on the [project site](https://aimacode.github.io/aima-javascript/), one page per chapter; their code is in the folders of the chapters.
+
+Some Javascript visualizations that I admire, and would like to see similar kinds of things here:
+- [Red Blob Games: A* Tutorial](https://www.redblobgames.com/pathfinding/a-star/introduction.html)
+- [Qiao Search Demo](https://qiao.github.io/PathFinding.js/visual/)
+- [Nicky Case: Simulating the World](https://ncase.me/simulating/)
+- [Rafael Matsunaga: Genetic Car Thingy](https://rednuht.org/genetic_cars_2/)
+- [Lee Yiyuan: 2048 Bot](https://leeyiyuan.github.io/2048ai/)
+
 ## Index of algorithms
 
 The table has one row per algorithm, in the order of the book, and the same rows in all the [aimacode](https://github.com/aimacode) repositories. The column Figure gives the figure of the 4th edition or, followed by "(3e)", the one of the 3rd edition when the pseudocode of the algorithm is only there; § gives the section of the 4th edition of an algorithm described in the text, and — marks an algorithm that is not in the book. The names link to the pseudocode in [aima-pseudocode](https://github.com/aimacode/aima-pseudocode).
@@ -294,24 +305,13 @@ This table lists the exercises of [aima-exercises](https://aimacode.github.io/ai
 | [24. Perception](https://aimacode.github.io/aima-exercises/perception-exercises/) | [5](https://aimacode.github.io/aima-exercises/perception-exercises/ex_5/), [8](https://aimacode.github.io/aima-exercises/perception-exercises/ex_8/) | [`exercises_ch24.test.js`](aima/test/exercises_ch24.test.js) |
 | [25. Robotics](https://aimacode.github.io/aima-exercises/robotics-exercises/) | [1](https://aimacode.github.io/aima-exercises/robotics-exercises/ex_1/), [2](https://aimacode.github.io/aima-exercises/robotics-exercises/ex_2/), [4](https://aimacode.github.io/aima-exercises/robotics-exercises/ex_4/), [5](https://aimacode.github.io/aima-exercises/robotics-exercises/ex_5/), [7](https://aimacode.github.io/aima-exercises/robotics-exercises/ex_7/), [9](https://aimacode.github.io/aima-exercises/robotics-exercises/ex_9/), [10](https://aimacode.github.io/aima-exercises/robotics-exercises/ex_10/) | [`exercises_ch25.test.js`](aima/test/exercises_ch25.test.js) |
 
-## Visualizations
-
-The visualizations are on the [project site](https://aimacode.github.io/aima-javascript/), one page per chapter; their code is in the folders of the chapters.
-
-Some Javascript visualizations that I admire, and would like to see similar kinds of things here:
-- [Red Blob Games: A* Tutorial](https://www.redblobgames.com/pathfinding/a-star/introduction.html)
-- [Qiao Search Demo](https://qiao.github.io/PathFinding.js/visual/)
-- [Nicky Case: Simulating the World](https://ncase.me/simulating/)
-- [Rafael Matsunaga: Genetic Car Thingy](https://rednuht.org/genetic_cars_2/)
-- [Lee Yiyuan: 2048 Bot](https://leeyiyuan.github.io/2048ai/)
-
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Authors
 
-In order of the lines they wrote in the current files: [Donato Meoli](https://github.com/dmeoli), [Rishav Agarwal](https://github.com/Rishav159), [regalhotpocket](https://github.com/regalhotpocket), [Jason Maa](https://github.com/jasmaa), Alireza Alidousti, [Peter Norvig](https://github.com/norvig), [Alex](https://github.com/nervgh), [Amit Patel](https://github.com/redblobgames), [Ghost---Shadow](https://github.com/Ghost---Shadow), Prakamya Mishra; see also [all the contributors](https://github.com/aimacode/aima-javascript/graphs/contributors).
+In order of the lines they wrote in the current files: [Donato Meoli](https://github.com/dmeoli), [Rishav Agarwal](https://github.com/Rishav159), regalhotpocket, [Jason Maa](https://github.com/jasmaa), Alireza Alidousti, [Peter Norvig](https://github.com/norvig), [Alexandr Zaytsev](https://github.com/nervgh), [Amit Patel](https://github.com/redblobgames); see also [all the contributors](https://github.com/aimacode/aima-javascript/graphs/contributors).
 
 ## Other aimacode projects
 
