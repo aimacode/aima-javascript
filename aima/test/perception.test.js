@@ -13,14 +13,19 @@ const close = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
 
 test('Edge-Detection: the step stands out of the uniform regions', () => {
   assert.deepEqual(arrayNormalization([1, 2, 3, 4, 5], 0, 1), [0, 0.25, 0.5, 0.75, 1]);
-  assert.deepEqual(convolve2d([[1, 2, 3]], [[1, -1]]), [[1, 1, 1]]);
+  // [Equation 21.8] the kernel is not flipped, and the extra column of [1, -1] lies to the right
+  assert.deepEqual(convolve2d([[1, 2, 3]], [[1, -1]]), [[-1, -1, 3]]);
+  assert.deepEqual(convolve2d([[1, 2, 3], [4, 5, 6]], [[1], [-1]]), [[-3, -3, -3], [4, 5, 6]]);
+  assert.deepEqual(convolve2d([[1, 2]], [[1, 1, 1], [1, 1, 1], [1, 1, 1]]), [[3, 3]]);
   for (const detector of [gradientEdgeDetector, gaussianDerivativeEdgeDetector, laplacianEdgeDetector]) {
     const edges = detector(stepImage);
     assert.equal(edges.length, 8);
     assert.equal(Math.min(...edges.flat()), 0);
     assert.ok(close(Math.max(...edges.flat()), 255));
+    // the uniform regions are compared at columns 1 and 5: from column 6 the 4 columns of the
+    // derivative of a Gaussian, not flipped, reach the padding
     for (const row of edges.slice(2, 6)) {
-      assert.ok(close(row[1], row[6]), detector.name);
+      assert.ok(close(row[1], row[5]), detector.name);
       assert.ok(Math.max(Math.abs(row[3] - row[1]), Math.abs(row[4] - row[1])) > 60, detector.name);
     }
     const flat = detector(Array.from({ length: 8 }, (_, i) => Array.from({ length: 8 }, (_, j) => 1 + (i === 0 && j === 0 ? 1 : 0))));
@@ -97,11 +102,12 @@ test('edge cases: uniform images, a single pixel and no shift', () => {
   const edges = gradientEdgeDetector(flat);
   // away from the zero padding of the border there is no edge: the interior is at the bottom
   // of the [0, 255] range, and the corner, where both differences meet the padding, at the top
+  // (the lower right one: the kernel [1, -1], not flipped, gives x[i][j] - x[i][j + 1])
   for (const detector of [gradientEdgeDetector, laplacianEdgeDetector]) {
     const response = detector(flat);
     assert.ok(response.slice(1, 5).flatMap((r) => r.slice(1, 5)).every((v) => v === 0));
   }
-  assert.equal(edges[0][0], 255);
+  assert.equal(edges[5][5], 255);
   // a single pixel has nothing to compare with: every detector gives 0
   for (const detector of [gradientEdgeDetector, gaussianDerivativeEdgeDetector, laplacianEdgeDetector]) {
     assert.deepEqual(detector([[5]]), [[0]]);
