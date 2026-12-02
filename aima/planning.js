@@ -296,11 +296,15 @@ export function socksAndShoes() {
     new Action('LeftShoe', 'LeftSockOn', 'LeftShoeOn'), new Action('LeftSock', '', 'LeftSockOn')]);
 }
 
-/** The doubles tennis problem of Figure 18.1 (multiagent planning); its goals have a variable. */
+/**
+ * The doubles tennis problem of Figure 18.1 (multiagent planning). The goal of the book is
+ * Returned(Ball) & (At(x, RightNet) | At(x, LeftNet)), i.e., some player at either net; the goals
+ * here are a conjunction of literals, so the disjunct At(B, RightNet) stands for the disjunction.
+ */
 export function doubleTennisProblem() {
   return new PlanningProblem(
     'At(A, LeftBaseLine) & At(B, RightNet) & Approaching(Ball, RightBaseLine) & Partner(A, B) & Partner(B, A)',
-    'Returned(Ball) & At(a, LeftNet) & At(a, RightNet)', [
+    'Returned(Ball) & At(B, RightNet)', [
       new Action('Hit(actor, Ball, loc)', 'Approaching(Ball, loc) & At(actor, loc)', 'Returned(Ball)'),
       new Action('Go(actor, to, loc)', 'At(actor, loc)', 'At(actor, to) & ~At(actor, loc)')]);
 }

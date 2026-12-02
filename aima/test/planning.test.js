@@ -43,11 +43,14 @@ test('the problems of the chapter are solved by their book plans (Figures 11.1-1
     ['MoveToTable(B, A)', 'Move(A, Table, B)']));
 });
 
-test('doubleTennisProblem (Figure 18.1) has goals with a variable', () => {
+test('doubleTennisProblem (Figure 18.1) is solved by the joint plan of Figure 18.2', () => {
+  // A goes to the right baseline and hits the ball, while B stays at the right net
   const p = doubleTennisProblem();
   assert.ok(!goalTest(p.goals, p.initial));
-  for (const a of ['Go(A, RightBaseLine, LeftBaseLine)', 'Hit(A, Ball, RightBaseLine)', 'Go(A, LeftNet, RightBaseLine)']) p.act(a);
-  assert.ok(goalTest(p.goals, p.initial));
+  p.act('Go(A, RightBaseLine, LeftBaseLine)');
+  assert.ok(!goalTest(p.goals, p.initial));
+  p.act('Hit(A, Ball, RightBaseLine)');
+  assert.ok(goalTest(p.goals, p.initial) && p.goalTest());
 });
 
 test('expandActions and expandFluents ground the schemas over the objects', () => {
