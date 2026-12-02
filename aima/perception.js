@@ -12,18 +12,34 @@ export function arrayNormalization(array, rangeMin, rangeMax) {
   return array.map((v) => (Array.isArray(v) ? v.map(f) : f(v)));
 }
 
-/** The 2D convolution of the image with the kernel: 'full', or 'same' (the size of the image, centred). */
-export function convolve2d(image, kernel, mode = 'same') {
+/**
+ * The 2D convolution of the image with the kernel of equation (21.8) along both dimensions, i.e.,
+ * z_{i,j} = sum_{a,b} k_{a,b} x_{a+i-(kh+1)/2, b+j-(kw+1)/2} for a kernel of kh rows and kw columns, with
+ * the conventions of conv1D in deep_learning.js: the kernel is not flipped, the image is padded with
+ * zeros, the result has the size of the image, and the extra element of an even side of the kernel lies
+ * below and to the right.
+ */
+export function convolve2d(image, kernel) {
+  const H = rows(image), W = cols(image), kh = rows(kernel), kw = cols(kernel);
+  const top = Math.floor((kh - 1) / 2), left = Math.floor((kw - 1) / 2), out = zeros(H, W);
+  for (let i = 0; i < H; i++) for (let j = 0; j < W; j++) {
+    for (let a = 0; a < kh; a++) for (let b = 0; b < kw; b++) {
+      const r = i + a - top, c = j + b - left;
+      if (r >= 0 && r < H && c >= 0 && c < W) out[i][j] += kernel[a][b] * image[r][c];
+    }
+  }
+  return out;
+}
+
+// the full 2D convolution (the kernel flipped), of size (H + kh - 1) x (W + kw - 1), which builds the
+// derivatives of a Gaussian
+function fullConvolution2d(image, kernel) {
   const H = rows(image), W = cols(image), kh = rows(kernel), kw = cols(kernel);
   const full = zeros(H + kh - 1, W + kw - 1);
   for (let i = 0; i < H; i++) for (let j = 0; j < W; j++) {
-    const v = image[i][j];
-    if (v === 0) continue;
-    for (let a = 0; a < kh; a++) for (let b = 0; b < kw; b++) full[i + a][j + b] += v * kernel[a][b];
+    for (let a = 0; a < kh; a++) for (let b = 0; b < kw; b++) full[i + a][j + b] += image[i][j] * kernel[a][b];
   }
-  if (mode === 'full') return full;
-  const r0 = Math.floor((kh - 1) / 2), c0 = Math.floor((kw - 1) / 2);
-  return full.slice(r0, r0 + H).map((row) => row.slice(c0, c0 + W));
+  return full;
 }
 
 const add = (A, B) => A.map((row, i) => row.map((v, j) => v + B[i][j]));
@@ -48,7 +64,7 @@ export function gradientEdgeDetector(image) {
 /** [Section 25.3.1] Edges by convolution with the derivatives of a Gaussian, scaled to [0, 255]. */
 export function gaussianDerivativeEdgeDetector(image) {
   const g = gaussianKernel2D();
-  const xFilter = convolve2d(g, [[1, -1]], 'full'), yFilter = convolve2d(g, [[1], [-1]], 'full');
+  const xFilter = fullConvolution2d(g, [[1, -1]]), yFilter = fullConvolution2d(g, [[1], [-1]]);
   return arrayNormalization(add(convolve2d(image, xFilter), convolve2d(image, yFilter)), 0, 255);
 }
 

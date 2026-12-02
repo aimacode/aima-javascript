@@ -17,12 +17,21 @@ export function gaussianKernel(size = 3) {
   return Array.from({ length: size }, (_, x) => gaussian((size - 1) / 2, 0.1, x));
 }
 
-/** The 1D convolution of x with the kernel k, of the length of x (numpy's 'same' mode). */
+/**
+ * The 1D convolution of x with the kernel k of equation (21.8), z_i = sum_{j=1..l} k_j x_{j+i-(l+1)/2},
+ * where l is the length of k. As in the book (footnote 4 of chapter 21), the kernel is not flipped, i.e.,
+ * this is the cross-correlation of signal processing, and as in figure 21.5 x is padded with zeros, so
+ * that z is as long as x also when k is longer than x. For an even l, (l+1)/2 is rounded down: the kernel
+ * covers one element more to the right of x_i than to the left, as the 'same' padding of the
+ * deep-learning libraries.
+ */
 export function conv1D(x, k) {
-  const n = x.length, m = k.length, full = new Array(n + m - 1).fill(0);
-  for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) full[i + j] += x[i] * k[j];
-  const len = Math.max(n, m), start = Math.floor((full.length - len) / 2);
-  return full.slice(start, start + len);
+  const n = x.length, l = k.length, left = Math.floor((l - 1) / 2);
+  return Array.from({ length: n }, (_, i) => {
+    let z = 0;
+    for (let j = 0; j < l; j++) if (i + j - left >= 0 && i + j - left < n) z += k[j] * x[i + j - left];
+    return z;
+  });
 }
 
 // ______________________________________________________________________________

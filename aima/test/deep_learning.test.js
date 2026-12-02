@@ -22,14 +22,18 @@ const irisTests = [
 const close = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
 
 test('Convolution-Pooling-Batch-Normalization layers', () => {
-  assert.deepEqual(conv1D([1, 2, 3, 4, 5], [1, 0, -1]), [2, 2, 2, 2, -4]);
+  // [Equation 21.8] the kernel is not flipped: with [1, 0, -1] each output is x[i - 1] - x[i + 1]
+  assert.deepEqual(conv1D([1, 2, 3, 4, 5], [1, 0, -1]), [-2, -2, -2, -2, 4]);
+  assert.deepEqual(conv1D([1, 2, 3, 4], [1, 0, -1]), [-2, -2, -2, 3]);
+  // an even kernel covers one element more to the right of x_i than to the left
+  assert.deepEqual(conv1D([1, 2, 3, 4], [1, -1]), [-1, -1, -1, 4]);
   const k = gaussianKernel(3);
   assert.ok(k[1] > k[0] && close(k[0], k[2]));
   const conv = new ConvLayer1D(2, 3);
   for (const node of conv.nodes) node.weights = [1, 0, -1];
   const out = conv.forward([[1, 2, 3, 4, 5], [0, 0, 1, 0, 0]]);
-  assert.deepEqual(out, [[2, 2, 2, 2, -4], [0, 1, 0, -1, 0]]);
-  assert.deepEqual(conv.nodes[1].value, [0, 1, 0, -1, 0]);
+  assert.deepEqual(out, [[-2, -2, -2, -2, 4], [0, -1, 0, 1, 0]]);
+  assert.deepEqual(conv.nodes[1].value, [0, -1, 0, 1, 0]);
   assert.deepEqual(new MaxPoolingLayer1D(2, 3).forward([[1, 3, 2, 5, 4], [0, -1, -2, -3, -4]]), [[3, 5, 5], [0, -1, -2]]);
   const bn = new BatchNormalizationLayer(3);
   const r = Math.sqrt(1.001);
@@ -123,9 +127,10 @@ test('network edge cases: no inputs, zero weights, constant inputs and a long ke
   // and batch normalization maps every value to the shift beta = 0
   assert.deepEqual(conv1D([2, 2, 2, 2, 2], [1, 0, -1]).slice(1, 4), [0, 0, 0]);
   assert.deepEqual(new BatchNormalizationLayer(3).forward([4, 4, 4]), [[0], [0], [0]]);
-  // a kernel longer than the input: the book (Figure 21.4) does not cover it; the 'same' mode
-  // of numpy is kept, of the length of the longer of the two
-  assert.deepEqual(conv1D([1, 2], [1, 1, 1]), [1, 3, 3]);
+  // a kernel longer than the input: equation 21.8 with zero padding still gives one value
+  // for each input
+  assert.deepEqual(conv1D([1, 2], [1, 1, 1]), [3, 3]);
+  assert.deepEqual(conv1D([1, 2, 3], [1, 2, 3, 4, 5]), [26, 20, 14]);
   assert.deepEqual(new MaxPoolingLayer1D(1, 3).forward([[1, 2]]), [[]]);
 });
 
