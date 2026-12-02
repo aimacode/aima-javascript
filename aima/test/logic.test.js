@@ -11,7 +11,7 @@ import {
   HybridWumpusAgent, WumpusEnvironment, PlanRoute, location, perceptStench, perceptBreeze, perceptGlitter,
   okToMove, wumpus, satPlan, unify, unifyMm, subst, cascadeSubstitution, standardizeVariables, isVariable,
   FolKB, folFcAsk, folBcAsk, testKb, crimeKb, LogicVariable, TRAIL, appendSolutions, append, demodulate,
-  paramodulate, folToCnf, canonicalClause, subsumes, folResolution, diff, simp, d,
+  paramodulate, folToCnf, canonicalClause, subsumes, folResolution, diff, simp, d, plResolve, atom,
 } from '../logic.js';
 import {
   wumpusNeighbours, wumpusEntailedLiterals, OneCNFWumpusAgent, pit as pitAt, wumpus as wumpusAt, breeze as breezeAt,
@@ -594,6 +594,163 @@ test('SAT edge cases: no clauses for DPLL, its branching heuristics and CDCL, su
   assert.equal(folResolution([], 'P(A)', false, 5000, true), false);
   assert.equal(folResolution(['P(x)'], 'P(A)', false, 5000, true), true);
   assert.equal(folResolution(['P(x)'], 'Q(A)', false, 5000, true), false);
+});
+
+test('proof traces of forward and backward chaining on the crime KB (Figure 9.4)', () => {
+  const q = expr('Criminal(x)'), kb = crimeKb(), trace = [];
+  assert.deepEqual(answers(folFcAsk(kb, q, { trace }), q), answers(folFcAsk(crimeKb(), q), q));
+  assert.deepEqual(trace.map((t) => String(t.fact)), ['Sells(West, M1, Nono)', 'Weapon(M1)', 'Hostile(Nono)', 'Criminal(West)']);
+  assert.deepEqual(show(trace[3].theta), { x: 'West', y: 'M1', z: 'Nono' });
+  // each fact is the conclusion of a rule of the KB, fired by premises known before it
+  const known = new Set(crimeKb().clauses.filter((c) => !parseDefiniteClause(c)[0].length).map(String));
+  for (const t of trace) {
+    const [p, c] = parseDefiniteClause(t.rule);
+    assert.ok(crimeKb().clauses.some((r) => equal(r, t.rule)) && equal(subst(t.theta, c), t.fact));
+    assert.deepEqual(t.premises.map(String), subst(t.theta, p).map(String));
+    assert.ok(t.premises.every((f) => known.has(String(f))));
+    known.add(String(t.fact));
+  }
+  const tree = [];
+  assert.deepEqual(answers(folBcAsk(crimeKb(), q, { trace: tree }), q), answers(folBcAsk(crimeKb(), q), q));
+  assert.equal(tree.length, 1);
+  assert.equal(String(subst(tree[0].theta, tree[0].goal)), 'Criminal(West)');
+  // every node is proved, a leaf by a fact of the KB, an inner node by its premises
+  const facts = crimeKb().clauses.filter((c) => !parseDefiniteClause(c)[0].length).map(String);
+  const leaves = [];
+  const visit = (n) => {
+    assert.equal(n.status, 'proved');
+    const [p, c] = parseDefiniteClause(n.rule);
+    assert.ok(equal(subst(n.theta, c), subst(n.theta, n.goal)));
+    assert.deepEqual(n.children.map((m) => String(subst(m.theta, m.goal))), subst(n.theta, p).map(String));
+    if (!n.children.length) leaves.push(String(n.rule));
+    n.children.forEach(visit);
+  };
+  visit(tree[0]);
+  assert.deepEqual(leaves, ['American(West)', 'Missile(M1)', 'Missile(M1)', 'Owns(Nono, M1)', 'Enemy(Nono, America)']);
+  assert.ok(leaves.every((l) => facts.includes(l)));
+  // a failed proof: no rule concludes American(Nono)
+  const failed = [];
+  assert.equal([...folBcAsk(crimeKb(), expr('Criminal(Nono)'), { trace: failed })].length, 0);
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0].status, 'failed');
+  assert.deepEqual(failed[0].children.map((n) => [String(n.goal), n.rule, n.status]), [['American(Nono)', null, 'failed']]);
+});
+
+test('proof traces of resolution: a refutation DAG down to the empty clause', () => {
+  // every derived clause has earlier parents, and the empty clause descends from the query
+  const checkDag = (trace) => {
+    trace.forEach((t, i) => {
+      if (t.parents === null) assert.ok(['kb', 'query'].includes(t.from));
+      else assert.ok(t.parents.length && t.parents.every((j) => Number.isInteger(j) && j < i));
+    });
+    assert.equal(trace.at(-1).clause, false);
+    const ancestors = new Set(), stack = [trace.length - 1];
+    while (stack.length) {
+      const i = stack.pop();
+      if (!ancestors.has(i)) { ancestors.add(i); stack.push(...(trace[i].parents || [])); }
+    }
+    assert.ok([...ancestors].some((i) => trace[i].from === 'query'));
+  };
+  const kb = new PropKB(expr('(A | B) & (~A | C) & (~B | C)')), trace = [];
+  assert.equal(plResolution(kb, 'C', { trace }), true);
+  checkDag(trace);
+  assert.deepEqual(trace.slice(0, 4).map((t) => [String(t.clause), t.from]),
+    [['(A | B)', 'kb'], ['(~A | C)', 'kb'], ['(~B | C)', 'kb'], ['~C', 'query']]);
+  for (const t of trace.filter((u) => u.from === 'resolution')) {
+    const [ci, cj] = t.parents.map((j) => trace[j].clause);
+    assert.ok(plResolve(ci, cj).some((r) => (r === false ? t.clause === false : key(r) === key(t.clause))));
+  }
+  const w = wumpusKb(), wt = [];
+  assert.equal(plResolution(w, expr('~P11'), { trace: wt }), plResolution(wumpusKb(), expr('~P11')));
+  checkDag(wt);
+  const none = [];
+  assert.equal(plResolution(new PropKB(expr('(A | B) & (~B | C)')), expr('C'), { trace: none }), false);
+  assert.ok(none.every((t) => t.clause !== false));
+
+  for (const [clauses, query] of [[west, 'Criminal(West)'], [west, 'Criminal(x)'], [cat, 'Kills(Curiosity, Tuna)']]) {
+    const ft = [];
+    assert.equal(folResolution(clauses, expr(query), false, 5000, false, { trace: ft }), folResolution(clauses, expr(query)));
+    checkDag(ft);
+    for (const t of ft.filter((u) => u.parents)) {
+      assert.ok(t.theta !== null && typeof t.theta === 'object');
+      assert.equal(t.parents.length, t.from === 'factor' ? 1 : 2);
+      // the literals of a resolvent come from its parents, up to the unifier
+      const preds = new Set(t.parents.flatMap((j) => disjuncts(ft[j].clause).map((l) => `${l.op === '~'}${atom(l).op}`)));
+      if (t.clause !== false) assert.ok(disjuncts(t.clause).every((l) => preds.has(`${l.op === '~'}${atom(l).op}`)));
+    }
+  }
+  const barber = [], eq = [];
+  assert.ok(folResolution([expr('S(Sk, v) | S(v, v)')], expr('S(w, w) & S(Sk, w)'), false, 5000, false, { trace: barber }));
+  checkDag(barber);
+  assert.deepEqual(barber.slice(2).map((t) => [String(t.clause), t.from]),
+    [['S(Sk, Sk)', 'factor'], ['~S(Sk, Sk)', 'factor'], ['false', 'resolution']]);
+  assert.ok(folResolution([expr('Equal(F(A), B)'), expr('P(F(A))')], expr('P(B)'), true, 5000, false, { trace: eq }));
+  checkDag(eq);
+  assert.ok(eq.some((t) => t.from === 'paramodulation'));
+  const nt = [];
+  assert.equal(folResolution(west, expr('Criminal(Nono)'), false, 5000, false, { trace: nt }), false);
+  assert.ok(nt.length && nt.every((t) => t.clause !== false));
+});
+
+test('DPLL and CDCL traces agree with their results', () => {
+  const lit = (l) => inspectLiteral(l);
+  const pigeonhole = (n, m) => {
+    const cs = [];
+    for (let i = 0; i < n; i++) cs.push([...Array(m).keys()].map((h) => `P${i}${h}`).join(' | '));
+    for (let h = 0; h < m; h++) for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) cs.push(`~P${i}${h} | ~P${j}${h}`);
+    return expr(cs.map((c) => `(${c})`).join(' & '));
+  };
+  const unsat = [expr('(A | B) & (~A | B) & (A | ~B) & (~A | ~B)'), pigeonhole(3, 2), pigeonhole(4, 3)];
+  const sat = [bigSat, expr('(A | B | C) & (~A | ~B) & (~B | ~C) & (A | C)'), pigeonhole(3, 3)];
+  for (const s of [...unsat, ...sat]) {
+    // DPLL: the assignments of the last path are the model; when unsatisfiable, every decision
+    // is flipped and every leaf is a conflict
+    const trace = [], model = dpllSatisfiable(s, noBranchingHeuristic, { trace });
+    assert.deepEqual(model, dpllSatisfiable(s));
+    let path = [];
+    for (const t of trace) {
+      if (t.type === 'conflict') { assert.equal(plTrue(t.clause, Object.fromEntries(path.map((a) => [a.k, a.v]))), false); continue; }
+      path = path.filter((a) => a.level <= t.depth);
+      path.push({ k: key(t.symbol), v: t.value, level: ['decide', 'flip'].includes(t.type) ? t.depth + 1 : t.depth });
+    }
+    const count = (type) => trace.filter((t) => t.type === type).length;
+    if (model) assert.deepEqual(Object.fromEntries(path.map((a) => [a.k, a.v])), model);
+    else {
+      assert.equal(trace.at(-1).type, 'conflict');
+      assert.equal(count('flip'), count('decide'));
+      assert.equal(count('conflict'), count('decide') + 1);
+    }
+    // CDCL: every propagation is forced by its reason, every conflict clause and learnt clause
+    // is false, the learnt clause has one literal (the first) at the conflict level
+    const ct = [], cm = cdclSatisfiable(s, 0.95, noRestart, { trace: ct });
+    assert.deepEqual(cm, cdclSatisfiable(s));
+    const assign = new Map();
+    const isFalse = (l) => { const [p, v] = lit(l); return assign.has(key(p)) && assign.get(key(p)).value !== v; };
+    const levelOf = (l) => assign.get(key(lit(l)[0])).level;
+    const backtrack = (level) => { for (const [k, a] of assign) if (a.level > level) assign.delete(k); };
+    for (const t of ct) {
+      if (t.type === 'restart') backtrack(0);
+      else if (t.type === 'decide') { backtrack(t.level - 1); assign.set(key(lit(t.literal)[0]), { value: lit(t.literal)[1], level: t.level }); }
+      else if (t.type === 'propagate') {
+        assert.ok(t.reason.some((l) => equal(l, t.literal)));
+        assert.ok(t.reason.filter((l) => !equal(l, t.literal)).every(isFalse));
+        assign.set(key(lit(t.literal)[0]), { value: lit(t.literal)[1], level: t.level });
+      } else {
+        assert.ok(t.clause.every(isFalse));
+        if (t.learnt === null) { assert.equal(t.level, 0); continue; }
+        assert.ok(t.learnt.every(isFalse));
+        assert.equal(levelOf(t.learnt[0]), t.level);
+        assert.ok(t.learnt.slice(1).every((l) => levelOf(l) < t.level));
+        assert.equal(t.backjump, Math.max(0, ...t.learnt.slice(1).map(levelOf)));
+        backtrack(t.backjump);
+      }
+    }
+    if (cm) assert.deepEqual(Object.fromEntries([...assign].map(([k, a]) => [k, a.value])), cm);
+    else assert.ok(ct.at(-1).type === 'conflict' && ct.at(-1).learnt === null);
+  }
+  const ct = [];
+  assert.equal(cdclSatisfiable(pigeonhole(4, 3), 0.95, noRestart, { trace: ct }), false);
+  assert.ok(ct.some((t) => t.type === 'conflict' && t.learnt && t.learnt.length > 1));
 });
 
 test('symbolic differentiation: diff, simp and d', () => {
