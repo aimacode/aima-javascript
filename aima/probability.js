@@ -128,10 +128,17 @@ export class ProbDist {
     this.prob.set(val, p);
   }
 
-  /** Make the probabilities sum to 1. */
+  /**
+   * Make the probabilities sum to 1. The book leaves NORMALIZE of a vector of zeros
+   * undefined (it arises from evidence of probability 0): an Error is thrown, as in
+   * aima-python, instead of leaving NaN in every entry.
+   */
   normalize() {
     let total = 0;
     for (const p of this.prob.values()) total += p;
+    if (this.prob.size && !(total > 0)) {
+      throw new Error(`cannot normalize the distribution of ${this.varName}: its values sum to ${total}`);
+    }
     if (!isClose(total, 1)) for (const [v, p] of this.prob) this.prob.set(v, p / total);
     return this;
   }
@@ -512,6 +519,10 @@ export function rejectionSampling(X, e, bn, N = 10000, rng) {
     const sample = priorSample(bn, rng);
     if (consistentWith(sample, e)) counts.set(sample[X], counts.get(sample[X]) + 1);
   }
+  // NORMALIZE(N) is undefined when every sample is rejected (always so when P(e) = 0)
+  if (![...counts.values()].some((c) => c > 0)) {
+    throw new Error(`rejectionSampling: all the ${N} samples are inconsistent with the evidence, whose probability may be 0`);
+  }
   return new ProbDist(X, counts);
 }
 
@@ -534,6 +545,10 @@ export function likelihoodWeighting(X, e, bn, N = 10000, rng) {
     const [sample, weight] = weightedSample(bn, e, rng);
     W.set(sample[X], W.get(sample[X]) + weight);
   }
+  // NORMALIZE(W) is undefined when every sample has weight 0 (always so when P(e) = 0)
+  if (![...W.values()].some((w) => w > 0)) {
+    throw new Error(`likelihoodWeighting: all the ${N} samples have weight 0 given the evidence, whose probability may be 0`);
+  }
   return new ProbDist(X, W);
 }
 
@@ -544,8 +559,11 @@ export function markovBlanketSample(X, e, bn, rng) {
     const ei = extend(e, X, xi);
     Q.set(xi, node.p(xi, e) * node.children.reduce((s, Y) => s * Y.p(ei[Y.variable], ei), 1));
   }
-  Q.normalize();
   const values = bn.variableValues(X);
+  // the rest of the state has probability 0 (e.g., a random initial state that a
+  // deterministic CPT rules out): no value is better, so pick one uniformly, as aima-python does
+  if (!values.some((v) => Q.get(v) > 0)) return values[Math.floor(rand(rng) * values.length)];
+  Q.normalize();
   if (values.length === 2 && values.includes(true) && values.includes(false)) return probability(Q.get(true), rng);
   let u = rand(rng);
   for (const v of values) { u -= Q.get(v); if (u < 0) return v; }
@@ -572,7 +590,12 @@ export function gibbsAsk(X, e, bn, N = 1000, rng) {
 // ______________________________________________________________________________
 // Temporal models (Chapter 14)
 
-const normalize = (xs) => { const s = xs.reduce((a, b) => a + b, 0); return xs.map((x) => x / s); };
+// evidence of probability 0 leaves a vector of zeros, which has no normalization
+const normalize = (xs) => {
+  const s = xs.reduce((a, b) => a + b, 0);
+  if (xs.length && !(s > 0)) throw new Error(`cannot normalize a vector that sums to ${s}: the evidence may have probability 0`);
+  return xs.map((x) => x / s);
+};
 const vectorAdd = (a, b) => a.map((x, i) => x + b[i]);
 const scalarVectorProduct = (k, v) => v.map((x) => k * x);
 const elementWiseProduct = (a, b) => a.map((x, i) => x * b[i]);
@@ -809,6 +832,8 @@ export function particleFiltering(e, N, HMM, rng) {
   const s = Array.from({ length: N }, () => (probability(dist[0], rng) ? 'A' : 'B'));
   const w = s.map((x) => (x === 'A' ? HMM.sensorDist(e)[0] * dist[0] : HMM.sensorDist(e)[1] * dist[1]));
   const total = w.reduce((a, b) => a + b, 0);
+  // no state can produce the evidence: the propagated particles are kept, as in aima-python
+  if (total === 0) return s;
   return weightedSampleWithReplacement(N, s, w.map((x) => Number((x / total).toFixed(4))), rng);
 }
 

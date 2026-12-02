@@ -334,14 +334,31 @@ test('edge cases: distributions with one value and already normalized ones', () 
   J.set([true], 0.4); J.set([false], 0.6);
   close(enumerateJointAsk('A', {}, J).get(true), 0.4);
   assert.deepEqual([enumerateJointAsk('A', { A: true }, J).get(true), enumerateJointAsk('A', { A: false }, J).get(true)], [1, 0]);
-  // evidence of probability 0: the book leaves NORMALIZE of a zero vector undefined, here 0 / 0
+  // evidence of probability 0: the book leaves NORMALIZE of a zero vector undefined, and
+  // an Error is thrown instead of a distribution of NaN
   const K = new JointProbDist(['A', 'B']);
   K.set([true, true], 0.5); K.set([false, false], 0.5); K.set([true, false], 0); K.set([false, true], 0);
   close(enumerateJointAsk('A', { B: true }, K).get(true), 1);
-  const impossible = enumerateJointAsk('A', { B: 'maybe' }, K);
-  assert.ok(Number.isNaN(impossible.get(true)) && Number.isNaN(impossible.get(false)));
-  const zeros = new ProbDist('Z', { a: 0, b: 0 });
-  assert.ok(Number.isNaN(zeros.get('a')) && Number.isNaN(zeros.get('b')));
+  assert.throws(() => enumerateJointAsk('A', { B: 'maybe' }, K), /cannot normalize/);
+  assert.throws(() => new ProbDist('Z', { a: 0, b: 0 }), /sum to 0/);
+  assert.equal(new ProbDist('E').normalize().values.length, 0);
+});
+
+test('edge cases: the samplers and the temporal models on evidence of probability 0', () => {
+  const net = new BayesNet([['A', '', 1], ['B', 'A', { T: 0, F: 1 }]]);
+  assert.throws(() => rejectionSampling('A', { B: true }, net, 50, new RNG(3)), /inconsistent with the evidence/);
+  assert.throws(() => likelihoodWeighting('A', { B: true }, net, 50, new RNG(4)), /weight 0/);
+  assert.throws(() => enumerationAsk('A', { B: true }, net), /cannot normalize/);
+  // a random initial state of probability 0: Gibbs picks a value uniformly and then B is
+  // always False
+  const g = gibbsAsk('B', {}, net, 200, new RNG(4));
+  assert.ok(g.get(false) > 0.95 && !Number.isNaN(g.get(true)));
+  // no state can produce the evidence: forward has nothing to normalize, and the
+  // propagated particles are kept
+  const never = new HiddenMarkovModel([[0.7, 0.3], [0.3, 0.7]], [[0, 0], [1, 1]]);
+  assert.throws(() => forward(never, never.prior, true), /cannot normalize/);
+  const particles = particleFiltering(true, 20, never, new RNG(8));
+  assert.ok(particles.length === 20 && particles.every((p) => p === 'A' || p === 'B'));
 });
 
 test('edge cases: BIF texts and hybrid nodes that are empty, have one variable or unknown names', () => {

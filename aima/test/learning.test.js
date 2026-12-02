@@ -547,6 +547,8 @@ test('edge cases: AdaBoost with a perfect learner or one round, weighted replica
   assert.deepEqual(weightedReplicate('ABC', [0, 1, 0], 3, mulberry32(22)), ['B', 'B', 'B']);
   assert.deepEqual(weightedReplicate('ABC', [1, 0, 1], 4, mulberry32(23)), ['A', 'A', 'C', 'C']);
   assert.deepEqual(weightedReplicate('ABC', [1, 1, 1], 0, mulberry32(24)), []);
+  // weights that are all 0 have no normalization: an Error, not NaN
+  assert.throws(() => weightedReplicate('ABC', [0, 0, 0], 3, mulberry32(25)), /sum to 0/);
 });
 
 test('edge cases: naive Bayes with one example, one value, zero counts and unknown values', () => {

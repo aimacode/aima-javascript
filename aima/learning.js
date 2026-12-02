@@ -49,9 +49,13 @@ export function mode(xs) {
   return best;
 }
 
-/** Scale the numbers in xs so that they sum to 1. */
+/**
+ * Scale the numbers in xs so that they sum to 1. Numbers that sum to 0 (e.g., weights
+ * that are all 0) have no such scaling: an Error is thrown instead of returning NaN.
+ */
 export function normalize(xs) {
   const total = xs.reduce((s, x) => s + x, 0);
+  if (xs.length && !(total > 0)) throw new Error(`cannot normalize numbers that sum to ${total}`);
   return xs.map((x) => x / total);
 }
 
