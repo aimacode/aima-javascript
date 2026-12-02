@@ -161,11 +161,48 @@ function leastSquaresResidual(X, ys) {
   return X.reduce((t, r, k) => t + (r.reduce((u, x, i) => u + x * theta[i], 0) - ys[k]) ** 2, 0);
 }
 
-const grid10 = (goal) => {
+const grid10 = (goal, gamma = 0.9) => {
   const g = Array.from({ length: 10 }, () => Array(10).fill(-0.04));
   g[9 - goal[1]][goal[0]] = 1;
-  return new GridMDP(g, [goal]);
+  return new GridMDP(g, [goal], [0, 0], gamma);
 };
+
+/** Direct utility estimation with U(s) = theta . features(s): at the end of each trial theta moves by
+ * Widrow-Hoff on the reward-to-go of each state of the trial (as LinearDUEAgent of aima-python). */
+class LinearDUEAgent extends PassiveDUEAgent {
+  constructor(pi, m, features, alpha) {
+    super(pi, m);
+    Object.assign(this, { features, alpha, theta: features(m.init).map(() => 0) });
+  }
+
+  utility(s) { return this.features(s).reduce((t, f, i) => t + this.theta[i] * f, 0); }
+
+  estimateU() {
+    if (this.a !== null) throw new Error('The MDP is not in a terminal state');
+    this.sHistory.forEach((s, i) => {
+      const error = this.rHistory.slice(i).reduce((a, b) => a + b, 0) - this.utility(s);
+      this.theta = this.theta.map((t, j) => t + this.alpha * error * this.features(s)[j]);
+    });
+    this.sHistory = [];
+    this.rHistory = [];
+  }
+}
+
+/** The mean absolute errors of the tabular and of the linear DUE estimates w.r.t. the true utilities,
+ * and their mean gap, over the visited nonterminal states, after 300 trials from random starts. */
+function dueErrors(m, pi, truth, features, rng) {
+  const tabular = new PassiveDUEAgent(pi, m), linear = new LinearDUEAgent(pi, m, features, 0.05);
+  const starts = m.states.filter((s) => !m.isTerminal(s));
+  for (let i = 0; i < 300; i++) {
+    m.init = starts[Math.floor(rng() * starts.length)];
+    for (const agent of [tabular, linear]) { runSingleTrial(agent, m, rng); agent.estimateU(); }
+  }
+  const seen = starts.filter((s) => tabular.U.has(key(s)));
+  const mean = (f) => seen.reduce((t, s) => t + f(s), 0) / seen.length;
+  return [mean((s) => Math.abs(tabular.U.get(key(s)) - truth.get(key(s)))),
+    mean((s) => Math.abs(linear.utility(s) - truth.get(key(s)))),
+    mean((s) => Math.abs(linear.utility(s) - tabular.U.get(key(s))))];
+}
 
 // 21-Reinforcement-Learning/ex_7
 test('ch21_ex7: tabular and linear direct utility estimation on 10x10 worlds', () => {
@@ -188,6 +225,32 @@ test('ch21_ex7: tabular and linear direct utility estimation on 10x10 worlds', (
   assert.ok(residual.corner < residual.centre / 4, JSON.stringify(residual));
   // the residuals that mulberry32 gives with this seed; the book fixes no outcome
   assert.deepEqual(residual, { corner: 0.002279157392112793, centre: 0.01015627514270162 });
+  // as in the community answer: the mean absolute errors (tabular, linear) w.r.t. the true utilities,
+  // with the features (1, x, y) scaled to [0, 1]
+  const rng = mulberry32(7), errors = {};
+  for (const [name, goal] of [['corner', [9, 9]], ['centre', [4, 4]]]) {
+    const m = grid10(goal, 1), planning = grid10(goal, 0.999);
+    const pi = greedyPolicy(m, valueIteration(planning, 1e-4));
+    errors[name] = dueErrors(m, pi, policyEvaluation(pi, new Map(), m, 2000), ([x, y]) => [1, x / 9, y / 9], rng);
+  }
+  const m = new GridMDP([[-0.04, -0.04, -0.04, +1], [-0.04, null, -0.04, -1], [-0.04, -0.04, -0.04, -0.04]],
+    [[3, 2], [3, 1]], [0, 0], 1);
+  errors['4x3'] = dueErrors(m, optimal, policyEvaluation(optimal, new Map(), m, 1000),
+    ([x, y]) => [1, x / 3, y / 2], rng);
+  // U is about linear in x and y with the goal in the corner, not in the middle: there the linear
+  // estimates are close to the tabular ones and to the true utilities, elsewhere worse than the
+  // tabular ones; unlike the community answer they are not better than the tabular ones in the
+  // corner, as the step 0.05 leaves them noisy after 300 trials with this seed (0.021 with 0.01)
+  assert.ok(errors.corner[1] < errors.centre[1] / 2);
+  assert.ok(errors.centre[1] > errors.centre[0] && errors['4x3'][1] > errors['4x3'][0]);
+  assert.ok(errors.corner[2] < errors.centre[2] / 2);
+  // the errors that mulberry32 gives with this seed; they cannot equal those of aima-python,
+  // (0.044, 0.020), (0.030, 0.145) and (0.076, 0.117)
+  assert.deepEqual(Object.fromEntries(Object.entries(errors).map(([k, v]) => [k, v.slice(0, 2)])), {
+    corner: [0.04090075777776446, 0.06635721468539432],
+    centre: [0.037883696997391185, 0.16227239698368634],
+    '4x3': [0.11029344707864386, 0.11551480737637648],
+  });
 });
 
 /** A 10x10 world with deterministic moves, reward r per step and the given terminals. */
