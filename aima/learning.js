@@ -1248,9 +1248,9 @@ export class CountingProbDist {
 }
 
 /** [Section 20.2.2] A naive Bayes classifier: simple, Gaussian (continuous) or discrete. */
-export function NaiveBayesLearner(dataset, continuous = true, simple = false) {
+export function NaiveBayesLearner(dataset, continuous = true, simple = false, smoothing = 1) {
   if (simple) return NaiveBayesSimple(dataset);
-  return continuous ? NaiveBayesContinuous(dataset) : NaiveBayesDiscrete(dataset);
+  return continuous ? NaiveBayesContinuous(dataset) : NaiveBayesDiscrete(dataset, smoothing);
 }
 
 /** Naive Bayes over a Map from [className, classProbability] to a CountingProbDist of the features;
@@ -1260,12 +1260,23 @@ export function NaiveBayesSimple(distribution) {
   return (example) => argmax(classes, (c) => [...example].reduce((s, a) => s + Math.log(c.dist.get(a)), Math.log(c.p))).name;
 }
 
-/** Naive Bayes with discrete attributes: count each value of each input given the target value. */
-export function NaiveBayesDiscrete(dataset) {
+/**
+ * [Section 20.2.2] Naive Bayes with discrete attributes: count each value of each input given
+ * the target value, adding smoothing pseudocounts to every value. The default smoothing = 1
+ * is Laplace (add-one) smoothing, which keeps the probability of a value never observed with
+ * a class away from 0; smoothing = 0 gives the maximum-likelihood estimates of the book, the
+ * observed frequencies (the default of aima-python).
+ */
+export function NaiveBayesDiscrete(dataset, smoothing = 1) {
+  const counter = (values) => {
+    const dist = new CountingProbDist([], smoothing);
+    for (const v of values) dist.smoothFor(v);
+    return dist;
+  };
   const targetVals = dataset.values[dataset.target];
-  const targetDist = new CountingProbDist(targetVals);
+  const targetDist = counter(targetVals);
   const attrDists = new Map();
-  for (const gv of targetVals) for (const attr of dataset.inputs) attrDists.set(`${gv}\u0000${attr}`, new CountingProbDist(dataset.values[attr]));
+  for (const gv of targetVals) for (const attr of dataset.inputs) attrDists.set(`${gv}\u0000${attr}`, counter(dataset.values[attr]));
   for (const e of dataset.examples) {
     targetDist.add(e[dataset.target]);
     for (const attr of dataset.inputs) attrDists.get(`${e[dataset.target]}\u0000${attr}`).add(e[attr]);

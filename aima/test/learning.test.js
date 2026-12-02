@@ -559,6 +559,13 @@ test('edge cases: naive Bayes with one example, one value, zero counts and unkno
   // an input value never seen has probability 0 under every class: the first class is kept
   assert.equal(NaiveBayesLearner(two, false)([7]), 'x');
   assert.equal(NaiveBayesLearner(two, false)([2]), 'y');
+  // the maximum-likelihood estimates (smoothing 0) are the observed frequencies, so a value
+  // never seen with a class rules it out: both classes have probability 0 on [1, 2] and the
+  // first is kept, while add-one smoothing prefers the more frequent y
+  const pairs = new DataSet({ examples: [[1, 1, 'x'], ...Array(5).fill([2, 2, 'y'])] });
+  assert.equal(NaiveBayesLearner(pairs, false, false, 0)([1, 2]), 'x');
+  assert.equal(NaiveBayesLearner(pairs, false, false, 1)([1, 2]), 'y');
+  assert.equal(NaiveBayesLearner(pairs, false)([1, 2]), 'y');
   // a Gaussian class from one value per class still classifies by the nearer mean
   const g = new DataSet({ examples: [[0, 'a'], [0.2, 'a'], [10, 'b'], [10.2, 'b']] });
   assert.equal(NaiveBayesLearner(g)([1]), 'a');
