@@ -236,3 +236,13 @@ test('edge cases: POMDP value iteration with a perfect sensor and a short horizo
   listenOnly.actions = ['2'];
   assert.equal(pomdpLookahead(listenOnly, [0.9, 0.1], 2), '2');
 });
+
+test('edge cases: POMDP value iteration with one state and one action', () => {
+  // the belief is always (1), so the utility is that of the MDP of one state, R / (1 - gamma) = 4,
+  // within epsilon
+  const single = new POMDP(['0'], [[[1]]], [[[1]]], [[2]], ['0'], 0.5);
+  const U = pomdpValueIteration(single, 0.01);
+  assert.deepEqual([...U.keys()], ['0']);
+  assert.ok(Math.abs(pomdpUtility(U, [1]) - 4) <= 0.01);
+  assert.deepEqual(updateBelief(single, [1], '0', 0), [1]);
+});

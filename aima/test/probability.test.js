@@ -261,6 +261,19 @@ test('DecisionNetwork expected utility (Section 16.5)', () => {
   assert.throws(() => new DecisionNetwork('drill', null).getUtility('drill', true));
 });
 
+test('DecisionNetwork edge cases: two actions of equal expected utility', () => {
+  // the network does not compare its actions: bestAction is the action it was built with (as
+  // in aima-python), so on a tie of expected utilities that action is kept
+  class Coin extends DecisionNetwork {
+    constructor(action) { super(action, () => new ProbDist('Oil', new Map([[true, 0.5], [false, 0.5]]))); }
+    getUtility(action, oil) { return oil ? 10 : -10; }
+  }
+  const net = new Coin('drill');
+  assert.equal(net.getExpectedUtility('drill', []), net.getExpectedUtility('skip', []));
+  assert.equal(net.bestAction(), 'drill');
+  assert.equal(new Coin('skip').bestAction(), 'skip');
+});
+
 test('InformationGatheringAgent requests information worth its cost (Figure 16.9)', () => {
   let costs = { Oil: 4, Survey: 2 };
   class Prospector extends InformationGatheringAgent {
