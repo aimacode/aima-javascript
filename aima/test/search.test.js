@@ -41,6 +41,15 @@ test('Node: child, path, solution, expand', () => {
   assert.equal(new Node('Sibiu').key, child.key);
 });
 
+test('Node edge cases: the root alone', () => {
+  // the root has no parent and no action, depth and path cost 0, and a path of itself only
+  const root = new Node('Arad');
+  assert.deepEqual([root.parent, root.action, root.depth, root.pathCost], [null, null, 0, 0]);
+  assert.deepEqual(root.path(), [root]);
+  assert.deepEqual(root.solution(), []);
+  assert.deepEqual(root.pathStates(), ['Arad']);
+});
+
 test('KeyedPriorityQueue: lowest f first, FIFO on ties, keyed by state', () => {
   const q = new KeyedPriorityQueue((n) => n.pathCost);
   for (const [s, c] of [['a', 3], ['b', 1], ['c', 3], ['d', 2]]) q.push(new Node(s, null, null, c));
