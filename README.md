@@ -313,6 +313,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 In order of the lines they wrote in the current files: [Donato Meoli](https://github.com/dmeoli), [Rishav Agarwal](https://github.com/Rishav159), regalhotpocket, [Jason Maa](https://github.com/jasmaa), Alireza Alidousti, [Peter Norvig](https://github.com/norvig), [Alexandr Zaytsev](https://github.com/nervgh), [Amit Patel](https://github.com/redblobgames); see also [all the contributors](https://github.com/aimacode/aima-javascript/graphs/contributors).
 
+I also thank, for their earlier contributions, [Souradeep Nanda](https://github.com/Ghost---Shadow) and [Prakamya Mishra](https://github.com/prakamya-mishra).
+
 ## Other aimacode projects
 
 [`aima-python`](https://github.com/aimacode/aima-python) · [`aima-java`](https://github.com/aimacode/aima-java) · [`aima-csharp`](https://github.com/aimacode/aima-csharp) · [`aima-scala`](https://github.com/aimacode/aima-scala) · [`aima-julia`](https://github.com/aimacode/aima-julia) · [`aima-lisp`](https://github.com/aimacode/aima-lisp) · [`aima-pseudocode`](https://github.com/aimacode/aima-pseudocode) · [`aima-exercises`](https://github.com/aimacode/aima-exercises) · [`aima-data`](https://github.com/aimacode/aima-data) · [`aima-glossary`](https://github.com/aimacode/aima-glossary)
