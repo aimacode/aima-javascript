@@ -6,7 +6,7 @@ import {
   predicateSymbols, plTrue, toCnf, eliminateImplications, moveNotInwards, distributeAndOverOr, associate,
   dissociate, conjuncts, disjuncts, plResolution, PropDefiniteKB, plFcEntails, hornClausesKB, definiteClausesKB,
   wumpusKb, wumpusWorldInference, noBranchingHeuristic, moms, momsf, posit, zm, dlis, dlcs, jw, jw2,
-  dpllSatisfiable, findPureSymbol, findUnitClause, unitClauseAssign, inspectLiteral, noRestart, luby, glucose,
+  dpllSatisfiable, dpll, findPureSymbol, findUnitClause, unitClauseAssign, inspectLiteral, noRestart, luby, glucose,
   simplifyClauses, cdclSatisfiable, SATSolver, WalkSAT, MapColoringSAT, WumpusKB, WumpusPosition,
   HybridWumpusAgent, WumpusEnvironment, PlanRoute, location, perceptStench, perceptBreeze, perceptGlitter,
   okToMove, wumpus, satPlan, unify, unifyMm, subst, cascadeSubstitution, standardizeVariables, isVariable,
@@ -571,6 +571,29 @@ test('first-order edge cases: empty substitutions and KBs, facts, no match', () 
   assert.ok(!subsumes(expr('P(A) | Q(B)'), expr('P(x)')));
   // two variants subsume each other
   assert.ok(subsumes(expr('P(x)'), expr('P(y)')) && subsumes(expr('P(y)'), expr('P(x)')));
+});
+
+test('SAT edge cases: no clauses for DPLL, its branching heuristics and CDCL, subsumption on no clauses', () => {
+  // [Figure 7.17] with no clauses every clause is true in the empty model, so DPLL returns it
+  // at once whatever the branching heuristic; the constant True converts to no clause either
+  for (const h of [noBranchingHeuristic, moms, momsf, posit, zm, dlis, dlcs, jw, jw2]) {
+    assert.deepEqual(dpll([], [], {}, h), {});
+    assert.deepEqual(dpllSatisfiable('True', h), {});
+    assert.equal(dpllSatisfiable('False', h), false);
+  }
+  for (const strategy of [noRestart, luby, glucose]) {
+    assert.deepEqual(cdclSatisfiable('True', 0.95, strategy), {});
+    assert.equal(cdclSatisfiable('False', 0.95, strategy), false);
+  }
+  // the constants are not variables of the CDCL solver: False is dropped from a clause, True
+  // satisfies it
+  const model = cdclSatisfiable('(A | False) & (B | True)');
+  assert.deepEqual([model.A, Object.keys(model).sort()], [true, ['A', 'B']]);
+  assert.equal(cdclSatisfiable('~A & (A | False)'), false);
+  // resolution with subsumption on no clauses proves nothing, on a single clause its instances
+  assert.equal(folResolution([], 'P(A)', false, 5000, true), false);
+  assert.equal(folResolution(['P(x)'], 'P(A)', false, 5000, true), true);
+  assert.equal(folResolution(['P(x)'], 'Q(A)', false, 5000, true), false);
 });
 
 test('symbolic differentiation: diff, simp and d', () => {

@@ -882,7 +882,18 @@ function loadClauses(solver, clauses, ids) {
   for (const c of clauses) {
     if (c === true) continue;
     if (c === false) { solver.ok = false; continue; }
-    solver.addClause(disjuncts(c).map((l) => { const [s, pos] = inspectLiteral(l); return pos ? id(s) : -id(s); }));
+    // a literal True satisfies the clause, a literal False is dropped from it: the constants
+    // are not variables of the solver, and a clause left empty is unsatisfiable
+    const lits = [];
+    let satisfied = false;
+    for (const l of disjuncts(c)) {
+      const [s, pos] = inspectLiteral(l);
+      if (isTruthConstant(s)) satisfied ||= (s.op === 'True') === pos;
+      else lits.push(pos ? id(s) : -id(s));
+    }
+    if (satisfied) continue;
+    if (!lits.length) { solver.ok = false; continue; }
+    solver.addClause(lits);
   }
   return id;
 }
