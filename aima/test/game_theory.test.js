@@ -85,6 +85,17 @@ test('vickreyAuction', () => {
   assert.deepEqual(vickreyAuction(new Map([['a', 10], ['b', 8], ['c', 5]])), ['a', 8]);
 });
 
+test('vickreyAuction with a reserve price', () => {
+  // a single bidder pays the reserve price, 0 by default
+  assert.deepEqual(vickreyAuction(new Map([['a', 10]])), ['a', 0]);
+  assert.deepEqual(vickreyAuction(new Map([['a', 10]]), 5), ['a', 5]);
+  // a bid below the reserve price is not taken
+  assert.deepEqual(vickreyAuction(new Map([['a', 4]]), 5), [null, null]);
+  // the second highest bid is below the reserve price, which the winner pays
+  assert.deepEqual(vickreyAuction(new Map([['a', 10], ['b', 3]]), 5), ['a', 5]);
+  assert.deepEqual(vickreyAuction(new Map([['a', 10], ['b', 8]]), 5), ['a', 8]);
+});
+
 test('contractNet', () => {
   const costs = { 'painter,paint': 10, 'painter,wire': null, 'cheap_painter,paint': 7, 'cheap_painter,wire': null,
     'electrician,paint': null, 'electrician,wire': 5 };
@@ -129,8 +140,8 @@ test('edge cases: one strategy, ties, 1 x 1 games, one player, empty elections a
   // a tie for plurality goes to the candidate counted first, a two-way split has no Condorcet winner
   assert.equal(pluralityWinner([['a', 'b'], ['b', 'a']]), 'a');
   assert.equal(condorcetWinner([['a', 'b'], ['b', 'a']]), null);
-  // a lone bidder pays its own bid, equal top bids make the price that bid, no bid sells nothing
-  assert.deepEqual(vickreyAuction(new Map([['a', 4]])), ['a', 4]);
+  // a lone bidder pays the reserve price, 0, equal top bids make the price that bid, no bid sells nothing
+  assert.deepEqual(vickreyAuction(new Map([['a', 4]])), ['a', 0]);
   assert.deepEqual(vickreyAuction(new Map([['a', 6], ['b', 6], ['c', 1]])), ['a', 6]);
   assert.deepEqual(vickreyAuction(new Map()), [null, null]);
   assert.equal(contractNet([], ['painter'], () => 1).size, 0);

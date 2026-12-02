@@ -186,10 +186,17 @@ export function condorcetWinner(preferences) {
   return candidates.find((a) => candidates.every((b) => a === b || beats(a, b))) ?? null;
 }
 
-/** Sealed-bid second-price auction [Section 18.4]: bids is a Map bidder -> bid; returns [winner, price]. */
-export function vickreyAuction(bids) {
-  const ranked = [...bids.values()].sort((a, b) => b - a);
-  return [maxKey(bids), ranked.length > 1 ? ranked[1] : ranked.length ? ranked[0] : null];
+/**
+ * Sealed-bid second-price auction [Section 18.4]: bids is a Map bidder -> bid, a bid below the
+ * reserve price is not taken, and the winner pays the second highest bid, but never less than the
+ * reserve (so a single bidder pays the reserve, 0 by default); returns [winner, price], or
+ * [null, null] if no bid is left.
+ */
+export function vickreyAuction(bids, reserve = 0) {
+  const valid = new Map([...bids].filter(([, b]) => b >= reserve));
+  if (valid.size === 0) return [null, null];
+  const ranked = [...valid.values()].sort((a, b) => b - a);
+  return [maxKey(valid), ranked.length > 1 ? Math.max(reserve, ranked[1]) : reserve];
 }
 
 /**
