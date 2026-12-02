@@ -190,10 +190,10 @@ class LinearDUEAgent extends PassiveDUEAgent {
 
 /** The mean absolute errors of the tabular and of the linear DUE estimates w.r.t. the true utilities,
  * and their mean gap, over the visited nonterminal states, after 300 trials from random starts. */
-function dueErrors(m, pi, truth, features, rng) {
-  const tabular = new PassiveDUEAgent(pi, m), linear = new LinearDUEAgent(pi, m, features, 0.05);
+function dueErrors(m, pi, truth, features, rng, alpha = 0.05, trials = 300) {
+  const tabular = new PassiveDUEAgent(pi, m), linear = new LinearDUEAgent(pi, m, features, alpha);
   const starts = m.states.filter((s) => !m.isTerminal(s));
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < trials; i++) {
     m.init = starts[Math.floor(rng() * starts.length)];
     for (const agent of [tabular, linear]) { runSingleTrial(agent, m, rng); agent.estimateU(); }
   }
@@ -237,6 +237,11 @@ test('ch21_ex7: tabular and linear direct utility estimation on 10x10 worlds', (
     [[3, 2], [3, 1]], [0, 0], 1);
   errors['4x3'] = dueErrors(m, optimal, policyEvaluation(optimal, new Map(), m, 1000),
     ([x, y]) => [1, x / 3, y / 2], rng);
+  for (const [alpha, trials] of [[0.01, 300], [0.05, 1000], [0.01, 1000]]) {
+    const c = grid10([9, 9], 1), pi = greedyPolicy(c, valueIteration(grid10([9, 9], 0.999), 1e-4));
+    errors[`corner ${alpha} ${trials}`] = dueErrors(c, pi, policyEvaluation(pi, new Map(), c, 2000),
+      ([x, y]) => [1, x / 9, y / 9], mulberry32(7), alpha, trials);
+  }
   assert.deepEqual(errors, {});
 });
 
