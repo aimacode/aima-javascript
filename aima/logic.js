@@ -407,36 +407,49 @@ export function disjuncts(s) { return dissociate('|', [s]); }
 // ______________________________________________________________________________
 // Resolution and forward chaining
 
-/** [Figure 7.12] Propositional resolution: whether kb entails alpha. */
-export function plResolution(kb, alpha) {
+/** [Figure 7.12] Propositional resolution: whether kb entails alpha. With options.trace, an
+ * array, push to it every clause as {clause, from, parents}: from is 'kb' or 'query' (a clause
+ * of ~alpha) with parents null, or 'resolution' with parents the indices in trace of the two
+ * clauses resolved; a refutation ends with the empty clause, false. */
+export function plResolution(kb, alpha, { trace = null } = {}) {
   // drop the clauses made true by a True literal and the False literals of the others
-  const clauses = [];
-  for (const c of [...kb.clauses, ...conjuncts(toCnf(new Expr('~', expr(alpha))))]) {
+  const clauses = [], query = conjuncts(toCnf(new Expr('~', expr(alpha))));
+  const base = trace ? trace.length : 0;
+  for (const [i, c] of [...kb.clauses, ...query].entries()) {
     const lits = disjuncts(c), value = (l) => plTrue(l, {});
     if (lits.some((l) => value(l) === true)) continue;
     const rest = lits.filter((l) => value(l) !== false);
+    if (trace) trace.push({ clause: associate('|', rest), from: i < kb.clauses.length ? 'kb' : 'query', parents: null });
     if (!rest.length) return true;
     clauses.push(associate('|', rest));
   }
   const keys = new Set(clauses.map(key));
-  const fresh = new Map();
+  const fresh = new Map(), parents = new Map();
   let done = 0; // the pairs of the first done clauses were resolved in an earlier round
   for (;;) {
     const n = clauses.length;
     for (let j = done; j < n; j++) {
       for (let i = 0; i < j; i++) {
         for (const r of plResolve(clauses[i], clauses[j])) {
-          if (r === false) return true;
+          if (r === false) {
+            if (trace) trace.push({ clause: false, from: 'resolution', parents: [base + i, base + j] });
+            return true;
+          }
           // a resolvent with complementary literals is valid and cannot help the refutation
           const lits = new Set(disjuncts(r).map(key));
           if (disjuncts(r).some((l) => l instanceof Expr && l.op === '~' && lits.has(key(l.args[0])))) continue;
+          if (trace && !fresh.has(key(r))) parents.set(key(r), [base + i, base + j]);
           fresh.set(key(r), r);
         }
       }
     }
     if ([...fresh.keys()].every((k) => keys.has(k))) return false;
     done = n;
-    for (const [k, c] of fresh) if (!keys.has(k)) { keys.add(k); clauses.push(c); }
+    for (const [k, c] of fresh) {
+      if (keys.has(k)) continue;
+      keys.add(k); clauses.push(c);
+      if (trace) trace.push({ clause: c, from: 'resolution', parents: parents.get(k) });
+    }
   }
 }
 
@@ -600,27 +613,38 @@ export function jw2(syms, clauses) {
   return [P, sc.get(P) >= sc.get(NOT(P))];
 }
 
-/** [Figure 7.17] A model of the propositional sentence s ({symbol: boolean}), or false. */
-export function dpllSatisfiable(s, branchingHeuristic = noBranchingHeuristic) {
+/** [Figure 7.17] A model of the propositional sentence s ({symbol: boolean}), or false. With
+ * options.trace, an array, push to it the steps of the search as {type, symbol, value, depth}:
+ * type 'pure' or 'unit' (with the unit clause), 'decide' or 'flip' (the second branch of a
+ * decision), or 'conflict' (with the false clause, no symbol); depth counts the decisions above. */
+export function dpllSatisfiable(s, branchingHeuristic = noBranchingHeuristic, { trace = null } = {}) {
   s = expr(s);
-  return dpll(conjuncts(toCnf(s)), propSymbols(s), {}, branchingHeuristic);
+  return dpll(conjuncts(toCnf(s)), propSymbols(s), {}, branchingHeuristic, { trace });
 }
 
-/** [Figure 7.17] The DPLL procedure with pure symbols, unit clauses and a branching heuristic. */
-export function dpll(clauses, syms, model, branchingHeuristic = noBranchingHeuristic) {
+/** [Figure 7.17] The DPLL procedure with pure symbols, unit clauses and a branching heuristic
+ * (options as in dpllSatisfiable, and depth, the decisions above). */
+export function dpll(clauses, syms, model, branchingHeuristic = noBranchingHeuristic, { trace = null, depth = 0 } = {}) {
   const unknown = [];
   for (const c of clauses) {
     const v = plTrue(c, model);
-    if (v === false) return false;
+    if (v === false) {
+      if (trace) trace.push({ type: 'conflict', clause: c, depth });
+      return false;
+    }
     if (v === null) unknown.push(c);
   }
   if (!unknown.length) return model;
+  const step = (type, P, value, d, more = {}) => {
+    if (trace) trace.push({ type, symbol: P, value, depth, ...more });
+    return dpll(clauses, removeAll(P, syms), { ...model, [key(P)]: value }, branchingHeuristic, { trace, depth: d });
+  };
   let [P, value] = findPureSymbol(syms, unknown);
-  if (!P) [P, value] = findUnitClause(clauses, model);
-  if (P) return dpll(clauses, removeAll(P, syms), { ...model, [key(P)]: value }, branchingHeuristic);
+  if (P) return step('pure', P, value, depth);
+  [P, value] = findUnitClause(clauses, model);
+  if (P) return step('unit', P, value, depth, trace ? { clause: clauses.find((c) => unitClauseAssign(c, model)[0]) } : {});
   [P, value] = branchingHeuristic(syms, unknown);
-  return dpll(clauses, removeAll(P, syms), { ...model, [key(P)]: value }, branchingHeuristic) ||
-    dpll(clauses, removeAll(P, syms), { ...model, [key(P)]: !value }, branchingHeuristic);
+  return step('decide', P, value, depth + 1) || step('flip', P, !value, depth + 1);
 }
 
 /** A symbol that appears with one sign only in clauses, and that sign; or [null, null]. */
@@ -701,10 +725,11 @@ const li = (l) => (l > 0 ? 2 * l : -2 * l + 1);
 
 /** An incremental CDCL SAT solver on integer literals (v and -v): two watched literals per
  * clause, first-UIP learning, VSIDS scores on literals with the given decay, a restart strategy,
- * and solving under assumptions (the learnt clauses are kept from one call to the next). */
+ * and solving under assumptions (the learnt clauses are kept from one call to the next). With
+ * trace, an array, it pushes its steps there as in cdclSatisfiable, on integer literals. */
 export class SATSolver {
-  constructor({ vsidsDecay = 0.95, restartStrategy = noRestart } = {}) {
-    this.decay = vsidsDecay; this.restartStrategy = restartStrategy;
+  constructor({ vsidsDecay = 0.95, restartStrategy = noRestart, trace = null } = {}) {
+    this.decay = vsidsDecay; this.restartStrategy = restartStrategy; this.trace = trace;
     this.nVars = 0; this.clauses = []; this.watches = [[], []];
     this.value = [0]; this.level = [0]; this.reason = [-1]; this.score = [0, 0]; this.seen = [0];
     this.trail = []; this.trailLim = []; this.qhead = 0; this.ok = true; this.inc = 1;
@@ -732,10 +757,18 @@ export class SATSolver {
       if (v === 1) return true;
       if (v === 0) out.push(l);
     }
-    if (!out.length) { this.ok = false; return false; }
+    if (!out.length) {
+      if (this.trace) this.trace.push({ type: 'conflict', clause: [...seen], level: 0, learnt: null, backjump: null });
+      this.ok = false; return false;
+    }
     if (out.length === 1) {
+      if (this.trace) this.trace.push({ type: 'propagate', literal: out[0], reason: [...seen], level: this.decisionLevel });
       this.enqueue(out[0], -1);
-      if (this.propagate() !== -1) this.ok = false;
+      const confl = this.propagate();
+      if (confl !== -1) {
+        if (this.trace) this.trace.push({ type: 'conflict', clause: [...this.clauses[confl]], level: 0, learnt: null, backjump: null });
+        this.ok = false;
+      }
       return this.ok;
     }
     this.attach(out);
@@ -749,6 +782,9 @@ export class SATSolver {
     return i;
   }
   enqueue(l, reason) {
+    if (this.trace && reason >= 0) {
+      this.trace.push({ type: 'propagate', literal: l, reason: [...this.clauses[reason]], level: this.decisionLevel });
+    }
     const v = Math.abs(l);
     this.value[v] = l > 0 ? 1 : -1; this.level[v] = this.decisionLevel; this.reason[v] = reason;
     this.trail.push(l);
@@ -843,18 +879,25 @@ export class SATSolver {
       if (confl !== -1) {
         this.conflicts++;
         const res = this.decisionLevel === 0 ? null : this.analyze(confl);
+        if (this.trace) {
+          this.trace.push({ type: 'conflict', clause: [...this.clauses[confl]], level: this.decisionLevel,
+            learnt: res && [...res[0]], backjump: res && res[1] });
+        }
         if (!res) { this.cancelUntil(0); this.ok = false; return null; }
         const [learnt, bt, lbd] = res;
         this.queueLbd.push(lbd); this.sumLbd += lbd;
         this.cancelUntil(bt);
-        if (learnt.length === 1) this.enqueue(learnt[0], -1);
-        else this.enqueue(learnt[0], this.attach(learnt));
+        if (learnt.length === 1) {
+          if (this.trace) this.trace.push({ type: 'propagate', literal: learnt[0], reason: [...learnt], level: bt });
+          this.enqueue(learnt[0], -1);
+        } else this.enqueue(learnt[0], this.attach(learnt));
         for (const l of learnt) this.score[li(l)] += this.inc;
         this.inc /= this.decay;
         if (this.inc > 1e100) { this.score = this.score.map((x) => x * 1e-100); this.inc *= 1e-100; }
         this.orderDirty = true;
         if (this.restartStrategy(this.conflicts, this.restarts, this.queueLbd, this.sumLbd)) {
           this.cancelUntil(0); this.queueLbd = []; this.restarts++;
+          if (this.trace) this.trace.push({ type: 'restart' });
         }
         continue;
       }
@@ -862,12 +905,16 @@ export class SATSolver {
         const p = assumptions[this.decisionLevel], v = this.litValue(p);
         if (v === -1) { this.cancelUntil(0); return null; }
         this.trailLim.push(this.trail.length);
-        if (v === 0) this.enqueue(p, -1);
+        if (v === 0) {
+          if (this.trace) this.trace.push({ type: 'decide', literal: p, level: this.decisionLevel });
+          this.enqueue(p, -1);
+        }
         continue;
       }
       const l = this.pickBranchLiteral();
       if (l === 0) { const model = this.value.slice(); this.cancelUntil(0); return model; }
       this.trailLim.push(this.trail.length);
+      if (this.trace) this.trace.push({ type: 'decide', literal: l, level: this.decisionLevel });
       this.enqueue(l, -1);
     }
   }
@@ -879,9 +926,13 @@ function loadClauses(solver, clauses, ids) {
     if (!ids.has(key(sym))) ids.set(key(sym), solver.newVar());
     return ids.get(key(sym));
   };
+  const empty = () => {
+    if (solver.trace && solver.ok) solver.trace.push({ type: 'conflict', clause: [], level: 0, learnt: null, backjump: null });
+    solver.ok = false;
+  };
   for (const c of clauses) {
     if (c === true) continue;
-    if (c === false) { solver.ok = false; continue; }
+    if (c === false) { empty(); continue; }
     // a literal True satisfies the clause, a literal False is dropped from it: the constants
     // are not variables of the solver, and a clause left empty is unsatisfiable
     const lits = [];
@@ -892,20 +943,33 @@ function loadClauses(solver, clauses, ids) {
       else lits.push(pos ? id(s) : -id(s));
     }
     if (satisfied) continue;
-    if (!lits.length) { solver.ok = false; continue; }
+    if (!lits.length) { empty(); continue; }
     solver.addClause(lits);
   }
   return id;
 }
 
-/** CDCL with two watched literals, VSIDS and restarts: a model of s, or false. */
-export function cdclSatisfiable(s, vsidsDecay = 0.95, restartStrategy = noRestart) {
+/** CDCL with two watched literals, VSIDS and restarts: a model of s, or false. With
+ * options.trace, an array, push to it the steps of the search, literals being Expr:
+ * {type: 'decide', literal, level}, {type: 'propagate', literal, reason, level} (reason the
+ * clause that forced it, a list of literals), {type: 'conflict', clause, level, learnt, backjump}
+ * (learnt the first-UIP clause, its first literal the negated UIP, both null at level 0) and
+ * {type: 'restart'}. */
+export function cdclSatisfiable(s, vsidsDecay = 0.95, restartStrategy = noRestart, { trace = null } = {}) {
   s = expr(s);
-  const syms = propSymbols(s), ids = new Map();
-  const solver = new SATSolver({ vsidsDecay, restartStrategy });
+  const syms = propSymbols(s), ids = new Map(), steps = trace ? [] : null;
+  const solver = new SATSolver({ vsidsDecay, restartStrategy, trace: steps });
   for (const sym of syms) ids.set(key(sym), solver.newVar());
   loadClauses(solver, simplifyClauses(conjuncts(toCnf(s))), ids);
   const model = solver.solve();
+  if (trace) {
+    const lit = (l) => (l > 0 ? syms[l - 1] : NOT(syms[-l - 1]));
+    const lits = (c) => c && c.map(lit);
+    for (const t of steps) {
+      trace.push(t.type === 'restart' ? t : t.type === 'conflict' ? { ...t, clause: lits(t.clause), learnt: lits(t.learnt) }
+        : t.type === 'propagate' ? { ...t, literal: lit(t.literal), reason: lits(t.reason) } : { ...t, literal: lit(t.literal) });
+    }
+  }
   if (!model) return false;
   return Object.fromEntries(syms.map((sym) => [key(sym), model[ids.get(key(sym))] === 1]));
 }
@@ -1638,8 +1702,10 @@ export class FolKB extends KB {
 }
 
 /** [Figure 9.3] Forward chaining: yield the substitutions that answer alpha, adding the new
- * facts to kb as they are inferred. */
-export function* folFcAsk(kb, alpha) {
+ * facts to kb as they are inferred. With options.trace, an array, push to it every inferred fact
+ * in inference order as {fact, rule, theta, premises}: the rule fired, the substitution that
+ * fired it and the instances of its premises (pushed lazily, as the generator advances). */
+export function* folFcAsk(kb, alpha, { trace = null } = {}) {
   const consts = unique(kb.clauses.flatMap(constantSymbols));
   function* enumSubst(p) {
     const vars = unique(p.flatMap(variables));
@@ -1666,6 +1732,7 @@ export function* folFcAsk(kb, alpha) {
           const q2 = subst(theta, q);
           if ([...kb.clauses, ...fresh].every((x) => unifyMm(x, q2) === null)) {
             fresh.push(q2);
+            if (trace) trace.push({ fact: q2, rule, theta, premises: subst(theta, p) });
             const phi = unifyMm(q2, alpha);
             if (phi !== null) yield phi;
           }
@@ -1677,23 +1744,41 @@ export function* folFcAsk(kb, alpha) {
   }
 }
 
-/** [Figure 9.6] Backward chaining: yield the substitutions that prove the atom query. */
-export function* folBcAsk(kb, query) { yield* folBcOr(kb, query, {}); }
+/** [Figure 9.6] Backward chaining: yield the substitutions that prove the atom query. With
+ * options.trace, an array, push to it the roots of the search tree: a node
+ * {goal, rule, theta, status, children} for every rule (renamed apart) whose head unifies with
+ * goal, where theta is the substitution of its first proof (the unifier while it has none),
+ * status is 'proved', 'failed' or 'open' (not yet exhausted) and children are the nodes of the
+ * premises; a goal that no rule head unifies with is a leaf with rule null, status 'failed'. */
+export function* folBcAsk(kb, query, { trace = null } = {}) { yield* folBcOr(kb, query, {}, trace); }
 
-/** [Figure 9.6] Yield the substitutions proving goal by some rule of kb. */
-export function* folBcOr(kb, goal, theta) {
+/** [Figure 9.6] Yield the substitutions proving goal by some rule of kb (pushing the nodes of the
+ * search tree to trace, if given, as in folBcAsk). */
+export function* folBcOr(kb, goal, theta, trace = null) {
+  let tried = false;
   for (const rule of kb.fetchRulesForGoal(goal)) {
-    const [lhs, rhs] = parseDefiniteClause(standardizeVariables(rule));
-    yield* folBcAnd(kb, lhs, unifyMm(rhs, goal, theta));
+    const renamed = standardizeVariables(rule), [lhs, rhs] = parseDefiniteClause(renamed);
+    const theta1 = unifyMm(rhs, goal, theta);
+    if (!trace) { yield* folBcAnd(kb, lhs, theta1); continue; }
+    if (theta1 === null) continue;
+    tried = true;
+    const node = { goal, rule: renamed, theta: theta1, status: 'open', children: [] };
+    trace.push(node);
+    for (const t of folBcAnd(kb, lhs, theta1, node.children)) {
+      if (node.status === 'open') { node.status = 'proved'; node.theta = t; }
+      yield t;
+    }
+    if (node.status === 'open') node.status = 'failed';
   }
+  if (trace && !tried) trace.push({ goal, rule: null, theta, status: 'failed', children: [] });
 }
 
 /** [Figure 9.6] Yield the substitutions proving every one of goals. */
-export function* folBcAnd(kb, goals, theta) {
+export function* folBcAnd(kb, goals, theta, trace = null) {
   if (theta === null) return;
   if (!goals.length) { yield theta; return; }
   const [first, ...rest] = goals;
-  for (const theta1 of folBcOr(kb, subst(theta, first), theta)) yield* folBcAnd(kb, rest, theta1);
+  for (const theta1 of folBcOr(kb, subst(theta, first), theta, trace)) yield* folBcAnd(kb, rest, theta1, trace);
 }
 
 /** The KB of Peter Rabbit and Mr. MacGregor. */
@@ -1816,7 +1901,10 @@ export function isTautology(clause) {
 }
 
 /** All the binary resolvents of ci and cj (whose variables are renamed apart). */
-export function folResolvents(ci, cj) {
+export function folResolvents(ci, cj) { return resolventsWithUnifiers(ci, cj).map((r) => r.clause); }
+
+/** The binary resolvents of ci and cj as {clause, theta}, theta their unifier. */
+function resolventsWithUnifiers(ci, cj) {
   cj = standardizeVariables(cj);
   const di = disjuncts(ci), dj = disjuncts(cj), out = [];
   di.forEach((a, i) => dj.forEach((b, j) => {
@@ -1824,7 +1912,7 @@ export function folResolvents(ci, cj) {
       const theta = unify(atom(a), atom(b), {});
       if (theta !== null) {
         const rest = [...di.filter((_, k) => k !== i), ...dj.filter((_, k) => k !== j)];
-        out.push(makeClause(rest.map((l) => fullSubst(theta, l))));
+        out.push({ clause: makeClause(rest.map((l) => fullSubst(theta, l))), theta });
       }
     }
   }));
@@ -1832,13 +1920,16 @@ export function folResolvents(ci, cj) {
 }
 
 /** The factors of a clause: two literals of the same sign that unify become one. */
-export function folFactors(clause) {
+export function folFactors(clause) { return factorsWithUnifiers(clause).map((r) => r.clause); }
+
+/** The factors of a clause as {clause, theta}, theta their unifier. */
+function factorsWithUnifiers(clause) {
   const lits = disjuncts(clause), out = [];
   for (let i = 0; i < lits.length; i++) {
     for (let j = i + 1; j < lits.length; j++) {
       if ((lits[i].op === '~') === (lits[j].op === '~')) {
         const theta = unify(lits[i], lits[j], {});
-        if (theta !== null) out.push(makeClause(lits.map((l) => fullSubst(theta, l))));
+        if (theta !== null) out.push({ clause: makeClause(lits.map((l) => fullSubst(theta, l))), theta });
       }
     }
   }
@@ -1902,7 +1993,10 @@ export function demodulate(equation, clause) {
 /** [Section 9.5.5] Paramodulation: for every literal Equal(x, z) of c1 (in both directions) and
  * every subterm of c2 that unifies with x, the clause of the other literals of c1 and of c2 with
  * that subterm replaced by z, under the unifier. */
-export function paramodulate(c1, c2) {
+export function paramodulate(c1, c2) { return paramodulantsWithUnifiers(c1, c2).map((r) => r.clause); }
+
+/** The paramodulants of c1 into c2 as {clause, theta}, theta their unifier. */
+function paramodulantsWithUnifiers(c1, c2) {
   c2 = standardizeVariables(c2);
   const d1 = disjuncts(c1), d2 = disjuncts(c2), out = [];
   d1.forEach((eq, e) => {
@@ -1916,7 +2010,7 @@ export function paramodulate(c1, c2) {
           if (theta !== null) {
             const na = replaceAt(a, path, z);
             const rest = [...others, ...d2.map((l, k) => (k === li2 ? (lit.op === '~' ? NOT(na) : na) : l))];
-            out.push(makeClause(rest.map((l) => fullSubst(theta, l))));
+            out.push({ clause: makeClause(rest.map((l) => fullSubst(theta, l))), theta });
           }
         }
       });
@@ -1992,18 +2086,32 @@ export function subsumes(c, d) {
 
 /** [Section 9.5] Refutation by resolution with the set-of-support strategy, unit preference and
  * factoring (paramodulation too with equality, subsumption if asked): true when the empty clause
- * is derived, false when saturated or after maxClauses clauses. */
-export function folResolution(clauses, query, equality = false, maxClauses = 5000, subsumption = false) {
+ * is derived, false when saturated or after maxClauses clauses. With options.trace, an array,
+ * push to it every new clause as {clause, from, parents, theta}: from is 'kb' or 'query' (the
+ * negated query) with parents null, or 'resolution', 'paramodulation' (parents [from, into]),
+ * 'factor' or 'reflexivity' (one parent), parents being indices in trace and theta the unifier
+ * (over a renamed copy of the second parent); a refutation ends with the empty clause, false. */
+export function folResolution(clauses, query, equality = false, maxClauses = 5000, subsumption = false,
+  { trace = null } = {}) {
+  const index = new Map(); // canonical clause -> its index in trace
+  const record = (clause, from, parents = null, theta = null) => {
+    if (!trace) return;
+    if (clause !== false && index.has(canonicalClause(clause))) return;
+    if (clause !== false) index.set(canonicalClause(clause), trace.length);
+    trace.push({ clause, from, parents: parents && parents.map((c) => index.get(canonicalClause(c))), theta });
+  };
   const usable = clauses.map(expr).filter((c) => !isTautology(c));
   const seen = new Set(usable.map(canonicalClause));
   const negated = makeClause(conjuncts(expr(query)).map(negateLiteral));
   const support = [negated];
   seen.add(canonicalClause(negated));
+  for (const c of usable) record(c, 'kb');
+  record(negated, 'query');
   // the factors of the input clauses (resolvents are factored below)
   for (const [list, c] of [...usable.map((c) => [usable, c]), [support, negated]]) {
-    for (const f of folFactors(c)) {
+    for (const { clause: f, theta } of factorsWithUnifiers(c)) {
       const k = canonicalClause(f);
-      if (!seen.has(k) && !isTautology(f)) { seen.add(k); list.push(f); }
+      if (!seen.has(k) && !isTautology(f)) { seen.add(k); list.push(f); record(f, 'factor', [c], theta); }
     }
   }
   let restarted = false;
@@ -2019,27 +2127,35 @@ export function folResolution(clauses, query, equality = false, maxClauses = 500
     }
     support.sort((a, b) => disjuncts(a).length - disjuncts(b).length);
     const given = support.shift();
-    const fresh = [];
+    // each new clause as {clause, from, parents, theta}
+    const fresh = [], tag = (from, parents) => (r) => ({ ...r, from, parents });
     for (const other of [...usable, given]) {
-      fresh.push(...folResolvents(given, other));
-      if (equality) fresh.push(...paramodulate(given, other), ...paramodulate(other, given));
+      fresh.push(...resolventsWithUnifiers(given, other).map(tag('resolution', [given, other])));
+      if (equality) {
+        fresh.push(...paramodulantsWithUnifiers(given, other).map(tag('paramodulation', [given, other])),
+          ...paramodulantsWithUnifiers(other, given).map(tag('paramodulation', [other, given])));
+      }
     }
     if (equality) {
       const lits = disjuncts(given);
       lits.forEach((lit, i) => {
         if (lit.op === '~' && lit.args[0].op === 'Equal') {
           const theta = unify(lit.args[0].args[0], lit.args[0].args[1], {});
-          if (theta !== null) fresh.push(makeClause(lits.filter((_, k) => k !== i).map((l) => fullSubst(theta, l))));
+          if (theta !== null) {
+            const clause = makeClause(lits.filter((_, k) => k !== i).map((l) => fullSubst(theta, l)));
+            fresh.push({ clause, theta, from: 'reflexivity', parents: [given] });
+          }
         }
       });
     }
     usable.push(given);
-    for (const c of fresh) {
-      if (c === false) return true;
-      for (const d of [c, ...folFactors(c)]) {
+    for (const { clause: c, theta, from, parents } of fresh) {
+      if (c === false) { record(false, from, parents, theta); return true; }
+      for (const { clause: d, theta: phi } of [{ clause: c, theta }, ...factorsWithUnifiers(c)]) {
         const k = canonicalClause(d);
         if (!seen.has(k) && !isTautology(d)) {
           seen.add(k);
+          if (d === c) record(d, from, parents, theta); else record(d, 'factor', [c], phi);
           if (!(subsumption && [...usable, ...support].some((e) => subsumes(e, d)))) support.push(d);
         }
       }
