@@ -424,3 +424,25 @@ test('n-ary CSP edge cases: no variables, empty domains, single values and ties'
   const arcs = domJUp(csp, new KeyedSet([['A', 'B'], ['B', 'A']]));
   assert.equal(arcs.size, 2);
 });
+
+test('CSP edge cases: a cryptarithmetic puzzle without solution, one variable for AC search, ties of dom/j', () => {
+  // TWO + TWO = FOUR with F = 2: the last carry C3 is 0 or 1 and F = C3, so no digit is left for F
+  const noCarry = () => {
+    const csp = twoTwoFour();
+    csp.domains.F = new Set([2]);
+    return csp;
+  };
+  assert.equal(acSolver(noCarry()), null);
+  assert.equal(acSearchSolver(noCarry()), null);
+  // a single variable with a unary constraint: the search is over that variable alone
+  assert.deepEqual(acSearchSolver(new NaryCSP({ a: [1, 2, 3] }, [new Constraint(['a'], isConstraint(2))])), { a: 2 });
+  assert.deepEqual(acSearchSolver(new NaryCSP({ a: [5] }, [])), { a: 5 });
+  // arcs into domains of the same size: dom/j pops them in the order of noArcHeuristic, the
+  // last one queued first
+  const csp = twoVars({ A: [1, 2], B: [1, 2] }, (A, a, B, b) => a !== b);
+  csp.supportPruning();
+  const queue = () => new KeyedSet([['A', 'B'], ['B', 'A']]);
+  const byDom = domJUp(csp, queue()), plain = noArcHeuristic(csp, queue());
+  assert.deepEqual([byDom.pop(), byDom.pop()], [['B', 'A'], ['A', 'B']]);
+  assert.deepEqual([plain.pop(), plain.pop()], [['B', 'A'], ['A', 'B']]);
+});

@@ -123,6 +123,25 @@ test('BACK-PROP-LEARNING learns OR with a hidden layer', () => {
   assert.ok(errRatio(nnl, irisNumbers()) < 0.21);
 });
 
+test('BACK-PROP-LEARNING edge cases: a single example, zero epochs', () => {
+  const output = (net, input) => {
+    net[0].forEach((n, i) => { n.value = input[i]; });
+    for (const layer of net.slice(1)) {
+      for (const node of layer) node.value = node.activation(node.inputs.reduce((s, n, k) => s + n.value * node.weights[k], 0));
+    }
+    return net[net.length - 1][0].value;
+  };
+  // a single example with target 1 is learned: the output unit moves close to it
+  const one = new DataSet({ examples: [[1, 0, 1]], target: 2 });
+  assert.ok(output(BackPropagationLearner(one, network(2, [2], 1), 0.5, 500, mulberry32(9)), [1, 0]) > 0.9);
+  // zero epochs only draw the initial weights in [-0.5, 0.5], whatever the examples
+  const weights = (net) => net.slice(1).map((layer) => layer.map((node) => node.weights));
+  const idle = weights(BackPropagationLearner(one, network(2, [2], 1), 0.5, 0, mulberry32(10)));
+  const other = new DataSet({ examples: [[0, 1, 0], [1, 1, 1]], target: 2 });
+  assert.deepEqual(idle, weights(BackPropagationLearner(other, network(2, [2], 1), 0.5, 0, mulberry32(10))));
+  assert.ok(idle.flat(2).every((w) => w >= -0.5 && w <= 0.5));
+});
+
 test('Support-Vector-Machine: linear SVC one-vs-rest and one-vs-one on iris', () => {
   const iris = irisNumbers();
   const X = iris.examples.map((e) => e.slice(0, 4)), y = iris.examples.map((e) => e[4]);
