@@ -186,6 +186,7 @@ test('ch21_ex7: tabular and linear direct utility estimation on 10x10 worlds', (
   }
   // U = theta0 + theta1 x + theta2 y fits the tabular estimates when the goal is in a corner only
   assert.ok(residual.corner < residual.centre / 4, JSON.stringify(residual));
+  assert.fail('PIN7 ' + JSON.stringify(residual));
 });
 
 /** A 10x10 world with deterministic moves, reward r per step and the given terminals. */
@@ -288,15 +289,18 @@ test('ch21_ex9: TD self-play learns a tic-tac-toe evaluation that beats an untra
   const learned = linearEvaluationPlayer(weights, ticTacToeFeatures, 2);
   const untrained = linearEvaluationPlayer(weights.map(() => 0), ticTacToeFeatures, 2);
   const random = (g, s) => { const moves = g.actions(s); return moves[Math.floor(rng() * moves.length)]; };
-  const losses = (player, games = 100) => {
-    let asX = 0, asO = 0;
+  // the games won, drawn and lost as X and as O against the random player
+  const outcomes = (player, games = 100) => {
+    const results = [[0, 0, 0], [0, 0, 0]];
     for (let i = 0; i < games; i++) {
-      if (playTicTacToe(game, player, random) < 0) asX += 1;
-      if (playTicTacToe(game, random, player) > 0) asO += 1;
+      results[0][1 - Math.sign(playTicTacToe(game, player, random))] += 1;
+      results[1][1 + Math.sign(playTicTacToe(game, random, player))] += 1;
     }
-    return [asX, asO];
+    return results;
   };
-  const [learnedX, learnedO] = losses(learned), [untrainedX, untrainedO] = losses(untrained);
+  const learnedResults = outcomes(learned), untrainedResults = outcomes(untrained);
+  const [learnedX, learnedO] = learnedResults.map((r) => r[2]), [untrainedX, untrainedO] = untrainedResults.map((r) => r[2]);
   assert.equal(learnedX, 0);
   assert.ok(learnedX + learnedO < untrainedX + untrainedO, `${learnedX + learnedO} ${untrainedX + untrainedO}`);
+  assert.fail('PIN9 ' + JSON.stringify([weights, learnedResults, untrainedResults]));
 });

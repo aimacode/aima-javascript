@@ -385,6 +385,7 @@ test('ch18_ex32: cross-validation chooses the number of hidden units of least va
   const tried = learner.sizes.slice(0, -1).filter((s, i, xs) => xs.indexOf(s) === i), chosen = learner.sizes.at(-1);
   const errV = tried.map((s) => crossValidation(learner, data, s, 4, 1, noShuffle)[1]);
   assert.equal(chosen, tried[errV.indexOf(Math.min(...errV))]);
+  assert.fail('PIN32 ' + JSON.stringify([tried, errV, chosen]));
 });
 
 // 18-Learning-From-Examples/ex_33
