@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   MDP, GridMDP, genGrid, sequentialDecisionEnvironment, valueIteration, bestPolicy, policyIteration,
   policyEvaluation, POMDP, pomdpValueIteration, updateBelief, pomdpLookahead, mulberry32, WEST,
+  removeDominated, alphaAdvantage,
 } from '../mdp.js';
 
 const env1 = new GridMDP([[-0.1, -0.1, -0.1, +1], [-0.1, null, -0.1, -1], [-0.1, -0.1, -0.1, -0.1]], [[3, 2], [3, 1]]);
@@ -87,20 +88,78 @@ const tiger = (t = [[[0.65, 0.35], [0.65, 0.35]], [[0.65, 0.35], [0.65, 0.35]], 
   e = [[[0.5, 0.5], [0.5, 0.5]], [[0.5, 0.5], [0.5, 0.5]], [[0.8, 0.2], [0.3, 0.7]]],
   r = [[5, -10], [-20, 5], [-1, -1]]) => new POMDP(['0', '1', '2'], t, e, r, ['0', '1'], 0.95);
 
-const lastPlanSum = (U) => {
-  let sum = 0;
-  for (const plans of U.values()) { sum = 0; for (const plan of plans) sum += plan.reduce((a, b) => a + b, 0); }
-  return sum;
-};
+const pomdpUtility = (U, b) => Math.max(...[...U.values()].flat().map((alpha) => alpha.reduce((t, x, s) => t + x * b[s], 0)));
 
-test('pomdpValueIteration (Figure 17.16)', () => {
-  const s1 = lastPlanSum(pomdpValueIteration(tiger(), 5));
-  assert.ok(s1 > -12.77 && s1 < -12.75, `${s1}`);
+// the utility of a two-state POMDP on a grid of beliefs b = (1 - x, x), by value iteration in
+// belief space with linear interpolation (independently of the plans)
+function gridValueIteration({ tProb: T, eProb: E, rewards: R, gamma }, points = 501, tolerance = 1e-6) {
+  const xs = Array.from({ length: points }, (_, i) => i / (points - 1));
+  const interp = (x, U) => {
+    const k = Math.min(Math.floor(x * (points - 1)), points - 2), f = x * (points - 1) - k;
+    return U[k] * (1 - f) + U[k + 1] * f;
+  };
+  let U = Array(points).fill(0);
+  for (;;) {
+    const U1 = xs.map((x) => Math.max(...T.map((Ta, a) => {
+      const predicted = [0, 1].map((s1) => (1 - x) * Ta[0][s1] + x * Ta[1][s1]);
+      let future = 0;
+      for (let e = 0; e < E[a][0].length; e++) {
+        const joint = predicted.map((p, s1) => p * E[a][s1][e]), pe = joint[0] + joint[1];
+        if (pe > 0) future += pe * interp(joint[1] / pe, U);
+      }
+      return (1 - x) * R[a][0] + x * R[a][1] + gamma * future;
+    })));
+    if (Math.max(...U1.map((u, i) => Math.abs(u - U[i]))) < tolerance) return [xs, U1];
+    U = U1;
+  }
+}
+
+test('pomdpValueIteration (Figure 17.16) is within epsilon of the true utility', () => {
+  // [Section 17.4] the voicemail POMDP: action 0 saves, 1 deletes and 2 asks
+  const voicemail = tiger();
+  const [xs, exact] = gridValueIteration(voicemail);
+  for (const epsilon of [5, 0.5]) {
+    const U = pomdpValueIteration(voicemail, epsilon);
+    xs.forEach((x, i) => assert.ok(Math.abs(pomdpUtility(U, [1 - x, x]) - exact[i]) <= epsilon, `${epsilon} ${x}`));
+  }
+  // save when sure of save, delete when sure of delete, ask in between
+  const U = pomdpValueIteration(voicemail, 5);
+  const best = (x) => [...U.keys()].reduce((a, b) => (pomdpUtility(new Map([[a, U.get(a)]]), [1 - x, x])
+    >= pomdpUtility(new Map([[b, U.get(b)]]), [1 - x, x]) ? a : b));
+  assert.deepEqual([0, 0.5, 1].map(best), ['0', '2', '1']);
   const pomdp = tiger([[[0.5, 0.5], [0.5, 0.5]], [[0.5, 0.5], [0.5, 0.5]], [[1.0, 0.0], [0.0, 1.0]]],
     [[[0.5, 0.5], [0.5, 0.5]], [[0.5, 0.5], [0.5, 0.5]], [[0.85, 0.15], [0.15, 0.85]]],
     [[-100, 10], [10, -100], [-1, -1]]);
-  const s2 = lastPlanSum(pomdpValueIteration(pomdp, 100));
-  assert.ok((s2 > -77.31 && s2 < -77.25) || (s2 > 799 && s2 < 800), `${s2}`);
+  const [xs2, exact2] = gridValueIteration(pomdp);
+  for (const epsilon of [100, 10]) {
+    const V = pomdpValueIteration(pomdp, epsilon);
+    xs2.forEach((x, i) => assert.ok(Math.abs(pomdpUtility(V, [1 - x, x]) - exact2[i]) <= epsilon, `${epsilon} ${x}`));
+    // the plans kept are not dominated: removing the dominated ones keeps them all
+    const alphas = [...V.values()].flat();
+    assert.equal(removeDominated(alphas).length, alphas.length);
+  }
+});
+
+test('pomdpValueIteration with transition rewards, three states and three percepts', () => {
+  // [Equation 17.18] rewards R(s, a, s') give the plans of their expected values R(s, a)
+  const t = [[[0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8]], [[0.1, 0.8, 0.1], [0.1, 0.1, 0.8], [0.8, 0.1, 0.1]]];
+  const transitionRewards = [[[0, 1, 2], [0, 1, 2], [0, 1, 2]], [[0, 0, 3], [1, 0, 0], [0, 0, 1]]];
+  const expected = t.map((ta, a) => ta.map((row, s) => row.reduce((u, p, s1) => u + p * transitionRewards[a][s][s1], 0)));
+  const identity = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const gamma = 0.6, epsilon = 0.1;
+  const byTransition = pomdpValueIteration(new POMDP(['0', '1'], t, [identity, identity], transitionRewards, ['0', '1', '2'], gamma), epsilon);
+  const byState = pomdpValueIteration(new POMDP(['0', '1'], t, [identity, identity], expected, ['0', '1', '2'], gamma), epsilon);
+  for (const b of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1 / 3, 1 / 3, 1 / 3], [0.5, 0.2, 0.3]]) {
+    assert.ok(Math.abs(pomdpUtility(byTransition, b) - pomdpUtility(byState, b)) < 1e-9);
+  }
+  // with a perfect sensor the utility of a known state is that of the MDP
+  let U = [0, 0, 0];
+  for (let k = 0; k < 200; k++) U = [0, 1, 2].map((s) => Math.max(...[0, 1].map((a) => expected[a][s] + gamma * t[a][s].reduce((u, p, s1) => u + p * U[s1], 0))));
+  identity.forEach((b, s) => assert.ok(Math.abs(pomdpUtility(byState, b) - U[s]) <= epsilon));
+  // the advantage of a vector over others is solved as a zero-sum game
+  assert.equal(alphaAdvantage([1, 2, 3], []), 3);
+  assert.ok(Math.abs(alphaAdvantage([1, 1, 1], [[2, 0, 0], [0, 2, 0], [0, 0, 2]]) - 1 / 3) < 1e-9);
+  assert.ok(alphaAdvantage([0, 0, 0], [[1, 1, 1]]) < 0);
 });
 
 test('updateBelief (Equation 17.17)', () => {

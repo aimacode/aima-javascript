@@ -1,5 +1,7 @@
 // Markov decision processes (Chapter 17): MDPs, value and policy iteration, POMDPs.
 
+import { solveZeroSumGame } from './game_theory.js';
+
 /** Seeded pseudo-random generator in [0, 1) (mulberry32). */
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -221,7 +223,8 @@ export function policyEvaluation(pi, U, mdp, k = 20) {
 
 /**
  * A partially observable MDP [Section 17.4] with matrices indexed by the
- * action number: transitions[a][s][s'], evidences[a][s][o] and rewards[a][s].
+ * action number: transitions[a][s][s'], evidences[a][s'][o] (after the action a) and
+ * rewards[a][s] = R(s, a) or rewards[a][s][s'] = R(s, a, s').
  */
 export class POMDP {
   constructor(actions, transitions, evidences, rewards, states, gamma = 0.95) {
@@ -267,53 +270,146 @@ export class POMDP {
     return mapping;
   }
 
-  /** MAX-DIFFERENCE of Figure 17.16 over the beliefs (1 - x, x) at 101 points. */
-  maxDifference(U1, U2) {
-    const utility = (U, b) => Math.max(...[...U.values()].flat().map((alpha) => alpha[0] * b[0] + alpha[1] * b[1]));
-    let m = -Infinity;
-    for (let i = 0; i <= 100; i++) {
-      const x = i === 100 ? 1 : i * 0.01;
-      m = Math.max(m, Math.abs(utility(U1, [1 - x, x]) - utility(U2, [1 - x, x])));
+  /**
+   * REMOVE-DOMINATED-PLANS of Figure 17.16: inputValues maps each action to the utility
+   * vectors of the plans that start with it, and the plans kept are those whose vector is
+   * the best one on some belief state (see removeDominated), in a Map with the same keys.
+   */
+  removeDominatedPlans(inputValues) {
+    const plans = [...inputValues].flatMap(([action, alphas]) => alphas.map((alpha) => [action, alpha]));
+    const kept = removeDominated(plans.map(([, alpha]) => alpha)).map((k) => plans[k])
+      .sort((p, q) => q[1][0] - p[1][0]);
+    const mapping = new Map();
+    for (const [action, alpha] of kept) {
+      if (!mapping.has(action)) mapping.set(action, []);
+      mapping.get(action).push(alpha);
     }
-    return m;
+    return mapping;
+  }
+
+  /**
+   * MAX-DIFFERENCE(U, U') of Figure 17.16: the largest difference, over the belief states b,
+   * between the two utility functions, each the maximum over its plans of alpha . b; for
+   * two states it is attained at 0, at 1 or at a breakpoint of one of the two upper
+   * envelopes, and otherwise it is computed by the linear programs of alphaAdvantage.
+   */
+  maxDifference(U1, U2) {
+    const A1 = [...U1.values()].flat(), A2 = [...U2.values()].flat();
+    if (A1[0].length === 2) {
+      const xs = [0, 1, ...upperEnvelope2(A1)[1], ...upperEnvelope2(A2)[1]];
+      const utility = (A, x) => Math.max(...A.map((alpha) => (1 - x) * alpha[0] + x * alpha[1]));
+      return Math.max(...xs.map((x) => Math.abs(utility(A1, x) - utility(A2, x))));
+    }
+    return Math.max(0, ...A1.map((alpha) => alphaAdvantage(alpha, A2)), ...A2.map((alpha) => alphaAdvantage(alpha, A1)));
   }
 }
 
 /**
- * POMDP value iteration [Figure 17.16] for two-state, two-observation POMDPs:
- * returns a Map action -> alpha vectors (conditional plans).
+ * The largest amount, over the belief states b, by which alpha . b exceeds the maximum of
+ * beta . b over the vectors beta of others, i.e., the value of the zero-sum game in which
+ * the maximizer picks the state s and the minimizer the vector beta, with payoff
+ * alpha(s) - beta(s); it is positive if and only if alpha is better than all the others on
+ * some belief state, and without others it is the largest component of alpha.
+ */
+export function alphaAdvantage(alpha, others) {
+  if (!others.length) return Math.max(...alpha);
+  return solveZeroSumGame(alpha.map((a, s) => others.map((beta) => a - beta[s])))[0];
+}
+
+/**
+ * For two states, where the belief state is b = (1 - x, x) and each utility vector alpha
+ * is the line alpha(0) + (alpha(1) - alpha(0)) x on [0, 1], the indices of the lines of the
+ * upper envelope, from left to right, and the abscissae of the breakpoints between
+ * consecutive ones; a line is kept only if it is the best one on an interval longer than
+ * the tolerance (of two equal lines, the first is kept).
+ */
+export function upperEnvelope2(alphas, tolerance = 1e-12) {
+  const intercepts = alphas.map((a) => a[0]), slopes = alphas.map((a) => a[1] - a[0]);
+  // by increasing slope, and for equal slopes by decreasing intercept (first index first)
+  const order = alphas.map((_, i) => i)
+    .sort((i, j) => slopes[i] - slopes[j] || intercepts[j] - intercepts[i] || i - j);
+  const hull = [], starts = [];
+  const meet = (i, j) => (intercepts[i] - intercepts[j]) / (slopes[j] - slopes[i]);
+  for (const i of order) {
+    if (hull.length && slopes[i] === slopes[hull[hull.length - 1]]) continue;
+    let x;
+    while (hull.length) {
+      x = meet(hull[hull.length - 1], i);
+      if (x <= starts[starts.length - 1] + tolerance) { hull.pop(); starts.pop(); } else break;
+    }
+    if (!hull.length) { hull.push(i); starts.push(-Infinity); }
+    else if (x < 1 - tolerance) { hull.push(i); starts.push(x); }
+  }
+  // the lines that start before 0 and are overtaken there are not on [0, 1]
+  while (hull.length > 1 && starts[1] <= tolerance) { hull.shift(); starts.shift(); }
+  return [hull, starts.slice(1)];
+}
+
+/**
+ * The indices of the utility vectors that are the best one on some belief state: the upper
+ * envelope for two states, and otherwise the vectors whose alphaAdvantage against all the
+ * others exceeds the tolerance (after discarding the duplicates and the vectors dominated
+ * componentwise, which is cheap).
+ */
+export function removeDominated(alphas, tolerance = 1e-9) {
+  if (alphas[0].length === 2) return upperEnvelope2(alphas)[0];
+  const leq = (u, v) => u.every((x, s) => x <= v[s] + tolerance);
+  let candidates = [];
+  alphas.forEach((alpha, k) => {
+    if (!candidates.some((j) => leq(alpha, alphas[j]))) {
+      candidates = candidates.filter((j) => !leq(alphas[j], alpha));
+      candidates.push(k);
+    }
+  });
+  return candidates.filter((k) => alphaAdvantage(alphas[k], candidates.filter((j) => j !== k).map((j) => alphas[j])) > tolerance);
+}
+
+/**
+ * POMDP value iteration [Figure 17.16] on conditional plans. Each iteration builds, from
+ * the set U of plans, the plans made of an action a and, for each percept e, a plan p_e of
+ * U, whose utility vector is that of [Equation 17.18]
+ *
+ *   alpha(s) = sum_s' P(s' | s, a) [R(s, a, s') + gamma sum_e P(e | s') alpha_{p_e}(s')],
+ *
+ * removes the dominated plans (removeDominatedPlans) and stops when MAX-DIFFERENCE(U, U')
+ * <= epsilon (1 - gamma) / gamma. It returns U' (a Map from each action to the utility
+ * vectors of the plans that start with it) rather than the U of the figure, since by the
+ * contraction property U' is within epsilon of the true utility function, while U is only
+ * within epsilon / gamma of it.
+ *
+ * The rewards can be R(s, a, s') or R(s, a) (rewards[a][s][s'] or rewards[a][s]); the empty
+ * plan of the first iteration has utility R(s) if the rewards do not depend on the action,
+ * as in the figure, and 0 otherwise. Any numbers of states, actions and percepts are
+ * handled, as in aima-python: REMOVE-DOMINATED-PLANS and MAX-DIFFERENCE are solved exactly,
+ * through the upper envelope of the lines on the belief segment for two states and by
+ * linear programs (zero-sum games) otherwise, and the plans are combined one percept at a
+ * time, removing the dominated partial sums after each one (incremental pruning). Of
+ * course, the number of plans can grow exponentially with the iterations, so that only
+ * small POMDPs are solved in practice.
  */
 export function pomdpValueIteration(pomdp, epsilon = 0.1) {
-  const n = pomdp.states.length;
-  let U = new Map([['', [Array(n).fill(0)]]]);
-  let count = 0;
+  const T = pomdp.tProb, E = pomdp.eProb, gamma = pomdp.gamma;
+  // R(s, a, s') gives the expected reward R(s, a) = sum_s' P(s' | s, a) R(s, a, s')
+  const R = pomdp.rewards.map((Ra, a) => Ra.map((r, s) => (Array.isArray(r) ? r.reduce((t, x, s1) => t + T[a][s][s1] * x, 0) : r)));
+  const n = R[0].length, percepts = E[0][0].length;
+  const sameRewards = R.every((Ra) => Ra.every((r, s) => Math.abs(r - R[0][s]) <= 1e-8 + 1e-5 * Math.abs(R[0][s])));
+  let U1 = new Map([['', [sameRewards ? [...R[0]] : Array(n).fill(0)]]]);
   for (;;) {
-    count += 1;
-    const prevU = U;
-    const values = [...U.values()].flat();
-    const U1 = new Map();
-    for (const action of pomdp.actions) {
-      const a = Number(action), T = pomdp.tProb[a], E = pomdp.eProb[a];
-      U1.set(action, []);
-      for (const i of values) {
-        for (const j of values) {
-          const u = [i, j]; // u[o][s]: the plan followed after observation o
-          const row = [];
-          for (let s = 0; s < n; s++) {
-            const r = [0, 0];
-            for (let o = 0; o < 2; o++) {
-              let sum = 0;
-              for (let s1 = 0; s1 < n; s1++) sum += T[s][s1] * (E[s1][o] * u[o][s1]);
-              r[o] = sum;
-            }
-            row.push(pomdp.gamma * (0 + r[0] * 1 + r[1] * 1) + pomdp.rewards[a][s]);
-          }
-          U1.get(action).push(row);
-        }
+    const U = U1;
+    const alphas = [...U.values()].flat();
+    U1 = new Map();
+    pomdp.actions.forEach((action, a) => {
+      // the sums R(s, a) + gamma sum_e sum_s' P(s' | s, a) P(e | s') alpha_e(s'), one e at a time
+      let partial = [R[a]];
+      for (let e = 0; e < percepts; e++) {
+        const future = alphas.map((alpha) => T[a].map((row) => gamma * row.reduce((t, p, s1) => t + p * E[a][s1][e] * alpha[s1], 0)));
+        partial = partial.flatMap((p) => future.map((f) => p.map((x, s) => x + f[s])));
+        partial = removeDominated(partial).map((k) => partial[k]);
       }
-    }
-    U = pomdp.removeDominatedPlansFast(U1);
-    if (count > 10 && pomdp.maxDifference(U, prevU) < (epsilon * (1 - pomdp.gamma)) / pomdp.gamma) return U;
+      U1.set(action, partial);
+    });
+    U1 = pomdp.removeDominatedPlans(U1);
+    if (pomdp.maxDifference(U, U1) <= (epsilon * (1 - gamma)) / gamma) return U1;
   }
 }
 
