@@ -172,6 +172,13 @@ test('CDCL with two watched literals and restarts', () => {
   assert.deepEqual(cdclSatisfiable(expr('A | ~A')), { A: true });
   assert.equal(cdclSatisfiable(expr('(A | A) & ~A')), false);
   assert.deepEqual(simplifyClauses([expr('A | A | B'), expr('A | ~A'), expr('~B')]).map(String), ['(A | B)', '~B']);
+  // a repeated literal would put both watches on one symbol: the clause must still propagate
+  assert.deepEqual(cdclSatisfiable(expr('(A | A | B) & ~A')), { A: false, B: true });
+  assert.equal(cdclSatisfiable(expr('(A | A | B) & (~A | ~A | B) & (A | ~B | ~B) & (~A | ~B)')), false);
+  const twice = new SATSolver();
+  const [x, y] = [twice.newVar(), twice.newVar()];
+  assert.ok(twice.addClause([x, x, y]) && twice.addClause([x, -x]) && twice.addClause([-x, -x]));
+  assert.deepEqual(twice.solve(), [0, -1, 1]);
   // pigeonhole: 4 pigeons in 3 holes needs learning to refute
   const ph = [];
   for (let i = 0; i < 4; i++) ph.push([0, 1, 2].map((h) => `P${i}${h}`).join(' | '));
