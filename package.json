@@ -9,10 +9,8 @@
     "Jason Maa",
     "Alireza Alidousti",
     "Peter Norvig",
-    "Alex",
-    "Amit Patel",
-    "Ghost---Shadow",
-    "Prakamya Mishra"
+    "Alexandr Zaytsev",
+    "Amit Patel"
   ],
   "type": "module",
   "main": "aima/index.js",
