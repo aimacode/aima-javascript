@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import {
   dominates, dominantStrategy, transpose, iteratedDominance, pureNashEquilibria, solveZeroSumGame,
   shapleyValue, isInCore, pluralityWinner, bordaWinner, condorcetWinner, vickreyAuction, contractNet,
-  alternatingOffersBargaining,
+  alternatingOffersBargaining, mixedNashEquilibria, corePoint, isCoreEmpty, backwardInduction,
 } from '../game_theory.js';
+import { Fig52Game } from '../games.js';
 
 // Prisoner's dilemma as utilities; rows/cols: 0 = testify, 1 = refuse
 const ALI = [[-5, 0], [-10, -1]];
@@ -70,6 +71,74 @@ test('shapleyValue', () => {
 test('isInCore', () => {
   assert.ok(isInCore([1, 2, 3], gloves, new Map([[1, 0], [2, 0], [3, 1]])));
   assert.ok(!isInCore([1, 2, 3], gloves, new Map([[1, 0.5], [2, 0], [3, 0.5]])));
+});
+
+test('mixedNashEquilibria', () => {
+  // the prisoner's dilemma: only (testify, testify)
+  let equilibria = mixedNashEquilibria(ALI, BO);
+  assert.equal(equilibria.length, 1);
+  closeAll(equilibria[0][0], [1, 0]);
+  closeAll(equilibria[0][1], [1, 0]);
+  // two-finger Morra as a general-sum game, with the payoff of O the negation of that of E: the
+  // unique equilibrium is the maximin one, [7/12, 5/12] for both
+  const morra = [[2, -3], [-3, 4]];
+  equilibria = mixedNashEquilibria(morra, morra.map((row) => row.map((x) => -x)));
+  assert.equal(equilibria.length, 1);
+  closeAll(equilibria[0][0], [7 / 12, 5 / 12]);
+  closeAll(equilibria[0][1], [7 / 12, 5 / 12]);
+  // the coordination game: the two pure equilibria and a mixed one, in which each player is
+  // indifferent, 2 y_0 = y_1 and 2 x_0 = x_1
+  const A = [[2, 0], [0, 1]];
+  equilibria = mixedNashEquilibria(A, A);
+  assert.equal(equilibria.length, 3);
+  assert.deepEqual(equilibria.slice(0, 2), [[[1, 0], [1, 0]], [[0, 1], [0, 1]]]);
+  closeAll(equilibria[2][0], [1 / 3, 2 / 3]);
+  closeAll(equilibria[2][1], [1 / 3, 2 / 3]);
+  // every equilibrium found is one: no pure deviation pays
+  const value = (x, y) => x.reduce((s, xi, i) => s + xi * A[i].reduce((t, a, j) => t + a * y[j], 0), 0);
+  for (const [x, y] of equilibria) {
+    close(Math.max(value([1, 0], y), value([0, 1], y)), value(x, y));
+    close(Math.max(value(x, [1, 0]), value(x, [0, 1])), value(x, y));
+  }
+});
+
+// the three-player majority game: any two players can split 1 between them
+const majority = (c) => (c.size >= 2 ? 1 : 0);
+
+test('corePoint and isCoreEmpty', () => {
+  // in the glove market the core is the single point that gives everything to 3
+  const x = corePoint([1, 2, 3], gloves);
+  closeAll([1, 2, 3].map((i) => x.get(i)), [0, 0, 1]);
+  assert.ok(isInCore([1, 2, 3], gloves, x));
+  assert.ok(!isCoreEmpty([1, 2, 3], gloves));
+  // in the majority game some pair always gets less than 1, so the core is empty
+  assert.equal(corePoint([1, 2, 3], majority), null);
+  assert.ok(isCoreEmpty([1, 2, 3], majority));
+  // a superadditive game with a large core: the point found is in it
+  const square = (c) => c.size ** 2;
+  assert.ok(isInCore(['a', 'b', 'c'], square, corePoint(['a', 'b', 'c'], square)));
+});
+
+// the game tree of a two-player zero-sum Game, in the form of backwardInduction
+const asTree = (game, state) => (game.terminalTest(state) ? [game.utility(state, 'MAX'), game.utility(state, 'MIN')]
+  : [game.toMove(state) === 'MAX' ? 0 : 1,
+    Object.fromEntries(game.actions(state).map((a) => [a, asTree(game, game.result(state, a))]))]);
+
+test('backwardInduction', () => {
+  // [Figure 5.2] on a zero-sum game backward induction is minimax: MAX plays a1 for the value 3,
+  // and MIN answers b1, c1 and d3
+  const game = new Fig52Game();
+  let [payoffs, strategy] = backwardInduction(asTree(game, game.initial));
+  assert.deepEqual(payoffs, [3, -3]);
+  assert.deepEqual(strategy, new Map([['', 'a1'], ['a1', 'b1'], ['a2', 'c1'], ['a3', 'd3']]));
+  // the prisoner's dilemma played in turn, Ali first: refusing never pays
+  const tree = [0, { testify: [1, { testify: [-5, -5], refuse: [0, -10] }],
+    refuse: [1, { testify: [-10, 0], refuse: [-1, -1] }] }];
+  [payoffs, strategy] = backwardInduction(tree);
+  assert.deepEqual(payoffs, [-5, -5]);
+  assert.deepEqual(strategy, new Map([['', 'testify'], ['testify', 'testify'], ['refuse', 'testify']]));
+  // a leaf is its own solution
+  assert.deepEqual(backwardInduction([1, 2]), [[1, 2], new Map()]);
 });
 
 const ELECTION = [...Array(4).fill(['a', 'b', 'c']), ...Array(3).fill(['b', 'c', 'a']), ...Array(2).fill(['c', 'b', 'a'])];

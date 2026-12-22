@@ -65,6 +65,71 @@ export function pureNashEquilibria(payoff1, payoff2) {
   return result;
 }
 
+/** The solution of the square system A x = b by Gaussian elimination with partial pivoting, or
+ * null when A is singular. */
+function solveLinear(A, b, eps = 1e-12) {
+  const n = A.length, M = A.map((row, i) => [...row, b[i]]);
+  for (let c = 0; c < n; c++) {
+    let r = c;
+    for (let i = c + 1; i < n; i++) if (Math.abs(M[i][c]) > Math.abs(M[r][c])) r = i;
+    if (Math.abs(M[r][c]) <= eps) return null;
+    [M[c], M[r]] = [M[r], M[c]];
+    for (let i = c + 1; i < n; i++) {
+      const f = M[i][c] / M[c][c];
+      if (f !== 0) for (let j = c; j <= n; j++) M[i][j] -= f * M[c][j];
+    }
+  }
+  const x = Array(n).fill(0);
+  for (let i = n - 1; i >= 0; i--) {
+    let sum = M[i][n];
+    for (let j = i + 1; j < n; j++) sum -= M[i][j] * x[j];
+    x[i] = sum / M[i][i];
+  }
+  return x;
+}
+
+/**
+ * The Nash equilibria, in mixed strategies, of a two-player general-sum game with the payoff
+ * matrices payoff1[i][j] and payoff2[i][j] of the row and the column player, by support
+ * enumeration [Section 18.2]. For each pair of supports I and J of the same size k, the column
+ * strategy y on J must make the row player indifferent among the rows of I
+ * (sum_j payoff1[i][j] y_j = u for i in I) and the row strategy x on I must make the column
+ * player indifferent among the columns of J; the solution of these linear systems is an
+ * equilibrium if x and y are positive on I and J and no row (column) outside I (J) pays more
+ * than u (than w). Every equilibrium of a nondegenerate game, where a strategy with support of
+ * size k has at most k pure best responses, has supports of the same size, and so is found; in
+ * a degenerate game the equilibria are found only at the extreme points of the sets where they
+ * lie. Returns an array of [x, y] pairs, the pure equilibria included.
+ */
+export function mixedNashEquilibria(payoff1, payoff2, tol = 1e-9) {
+  const m = payoff1.length, n = payoff1[0].length, payoff2T = transpose(payoff2), equilibria = [];
+  // the mix over cols that makes the player of payoff indifferent among rows, and the payoff u
+  const indifferent = (payoff, rows, cols) => {
+    const k = rows.length;
+    const A = rows.map((i) => [...cols.map((j) => payoff[i][j]), -1]);
+    A.push([...Array(k).fill(1), 0]);
+    const solution = solveLinear(A, [...Array(k).fill(0), 1]);
+    return solution && [solution.slice(0, k), solution[k]];
+  };
+  const indices = (len) => Array.from({ length: len }, (_, i) => i);
+  for (let k = 1; k <= Math.min(m, n); k++) {
+    for (const I of combinations(indices(m), k)) {
+      for (const J of combinations(indices(n), k)) {
+        const row = indifferent(payoff1, I, J), col = indifferent(payoff2T, J, I);
+        if (!row || !col || Math.min(...row[0], ...col[0]) <= tol) continue;
+        const x = Array(m).fill(0), y = Array(n).fill(0);
+        I.forEach((i, r) => { x[i] = col[0][r]; });
+        J.forEach((j, c) => { y[j] = row[0][c]; });
+        // no pure strategy outside the supports is a better response
+        const rowPayoffs = payoff1.map((r) => r.reduce((s, a, j) => s + a * y[j], 0));
+        const colPayoffs = payoff2T.map((c) => c.reduce((s, b, i) => s + b * x[i], 0));
+        if (Math.max(...rowPayoffs) <= row[1] + tol && Math.max(...colPayoffs) <= col[1] + tol) equilibria.push([x, y]);
+      }
+    }
+  }
+  return equilibria;
+}
+
 /**
  * Maximize sum(w) subject to A w <= 1, w >= 0 by the simplex method with
  * Bland's rule; returns the primal solution w and the dual solution u.
@@ -152,6 +217,69 @@ export function isInCore(players, v, payoff) {
     for (const c of combinations(players, size)) if (total(c) < v(new Set(c)) - 1e-9) return false;
   }
   return true;
+}
+
+/**
+ * A payoff vector in the core of the cooperative game (players, v) [Section 18.3], as a Map
+ * player -> share, or null if the core is empty. It solves the linear program that minimizes
+ * sum_i x_i subject to x(C) >= v(C) for every nonempty coalition C, the grand coalition included:
+ * the core is nonempty if and only if the minimum is v(N), and then every optimal x is in the
+ * core. The constraints of the singletons bound each x_i from below, so the minimum is attained at
+ * a vertex, where n of the constraints are tight; the program is solved exactly by enumerating
+ * these vertices, which takes C(2^n - 1, n) linear systems and so suits the games of a few
+ * players of the book.
+ */
+export function corePoint(players, v) {
+  const n = players.length;
+  const coalitions = [];
+  for (let size = 1; size <= n; size++) coalitions.push(...combinations(players, size));
+  const rows = coalitions.map((c) => players.map((i) => (c.includes(i) ? 1 : 0)));
+  const values = coalitions.map((c) => v(new Set(c)));
+  const tol = 1e-9 * Math.max(1, ...values.map(Math.abs));
+  let best = null, bestSum = Infinity;
+  for (const tight of combinations(coalitions.map((_, k) => k), n)) {
+    const x = solveLinear(tight.map((k) => rows[k]), tight.map((k) => values[k]));
+    if (!x || !rows.every((row, k) => row.reduce((s, a, i) => s + a * x[i], 0) >= values[k] - tol)) continue;
+    const sum = x.reduce((a, b) => a + b, 0);
+    if (sum < bestSum - tol) { best = x; bestSum = sum; }
+  }
+  if (best === null || bestSum > v(new Set(players)) + tol) return null;
+  return new Map(players.map((i, k) => [i, best[k] + 0]));
+}
+
+/**
+ * True if the core of the cooperative game (players, v) is empty [Section 18.3], i.e., if every
+ * division of v(N) leaves some coalition that would be better off on its own.
+ */
+export function isCoreEmpty(players, v) {
+  return corePoint(players, v) === null;
+}
+
+// 18.2.4 Extensive-form games
+
+/**
+ * Solve a finite extensive-form game of perfect information by backward induction
+ * [Section 18.2.4]. A leaf of tree is an array of payoffs, one per player (the players being
+ * numbered from 0); a decision node is a pair [player, moves], moves being an object or a Map
+ * from each action to its subtree, where player chooses the action. At each node the player
+ * picks the action whose subtree gives it the largest payoff (the first such action, on ties),
+ * so the choices make up a subgame-perfect equilibrium. Returns [payoffs, strategy], the payoffs
+ * of the equilibrium and the strategy as a Map from the history of a decision node (the actions
+ * that lead to it from the root, joined by commas, '' for the root) to the action chosen there;
+ * the equilibrium path is the sequence of the actions chosen from the root on.
+ */
+export function backwardInduction(tree, history = []) {
+  const isNode = tree.length === 2 && typeof tree[1] === 'object' && !Array.isArray(tree[1]);
+  if (!isNode) return [[...tree], new Map()];
+  const [player, moves] = tree, strategy = new Map();
+  let best = null;
+  for (const [action, subtree] of moves instanceof Map ? moves : Object.entries(moves)) {
+    const [payoffs, substrategy] = backwardInduction(subtree, [...history, action]);
+    for (const [h, a] of substrategy) strategy.set(h, a);
+    if (best === null || payoffs[player] > best[1][player]) best = [action, payoffs];
+  }
+  strategy.set(history.join(','), best[0]);
+  return [best[1], strategy];
 }
 
 // 18.4 Making collective decisions
