@@ -199,6 +199,26 @@ export function enumerateJoint(variables, e, P) {
   return P.valuesOf(Y).reduce((s, y) => s + enumerateJoint(rest, extend(e, Y, y), P), 0);
 }
 
+/** Whether the variables are mutually independent in the joint distribution P: the distribution
+ * of each of them given every event of the others is its marginal. Two probabilities are taken as
+ * equal when they differ by at most tol, since a product such as 0.8 * 0.75 is not exactly 0.6 in
+ * floating point. */
+export function isIndependent(variables, P, tol = 1e-9) {
+  for (const v of variables) {
+    const marginal = enumerateJointAsk(v, {}, P);
+    for (const e of possibleEvents(variables.filter((x) => x !== v), P)) {
+      const conditional = enumerateJointAsk(v, e, P);
+      if (P.valuesOf(v).some((x) => Math.abs(conditional.get(x) - marginal.get(x)) > tol)) return false;
+    }
+  }
+  return true;
+}
+
+/** Every event of the variables over the values that P gives them. */
+function possibleEvents(variables, P) {
+  return variables.reduce((events, v) => events.flatMap((e) => P.valuesOf(v).map((x) => extend(e, v, x))), [{}]);
+}
+
 // ______________________________________________________________________________
 // Bayesian networks
 

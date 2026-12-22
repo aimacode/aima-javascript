@@ -8,7 +8,7 @@ import {
   particleFiltering, KalmanFilter, kalmanFilter, DynamicBayesNet, om, generateCitationWorld, generateSeismicWorld,
   generateRadarWorld, FONT, render, generateImage, letterBigramModel, generateMarkovLetters, DecisionNetwork,
   InformationGatheringAgent, generateLetters, uniformEarth, markovBlanket, dSeparated,
-  forwardLikelihood,
+  forwardLikelihood, isIndependent,
 } from '../probability.js';
 import { hmmSample, hmmMixture, mazeHmm } from '../probability.js';
 import { ProbabilisticWumpusAgent } from '../probability.js';
@@ -49,6 +49,27 @@ test('enumerateJointAsk on the dentist joint distribution (Figure 12.3)', () => 
   close(PC.get(false), 0.4);
   close(enumerateJoint(['Catch'], { Toothache: T, Cavity: T }, P), 0.12);
   assert.deepEqual(eventValues({ A: 10, B: 9, C: 8 }, ['C', 'A']), [8, 10]);
+});
+
+test('isIndependent', () => {
+  const P = new JointProbDist(['X', 'Y']);
+  for (const x of [0, 1]) for (const y of [0, 1]) P.set([x, y], 0.25);
+  assert.equal(enumerateJointAsk('X', { Y: 1 }, P).showApprox(), '0: 0.5, 1: 0.5');
+  assert.ok(isIndependent(['X', 'Y'], P));
+  const Q = new JointProbDist(['X', 'Y']);
+  Q.set([0, 0], 0.25); Q.set([0, 1], 0.5); Q.set([1, 0], 0.125); Q.set([1, 1], 0.125);
+  assert.ok(!isIndependent(['X', 'Y'], Q));
+});
+
+test('isIndependent with a tolerance', () => {
+  // Weather is independent of Cavity [Section 12.4]: each entry of the joint is a product such as
+  // 0.2 * 0.6, which the conditional distributions match only up to rounding
+  const weather = { sunny: 0.6, rain: 0.1, cloudy: 0.29, snow: 0.01 };
+  const P = new JointProbDist(['Cavity', 'Weather']);
+  for (const [cavity, p] of [[true, 0.2], [false, 0.8]]) for (const [w, q] of Object.entries(weather)) P.set([cavity, w], p * q);
+  assert.ok(isIndependent(['Cavity', 'Weather'], P));
+  P.set([true, 'sunny'], 0.2 * 0.6 + 0.01); P.set([true, 'rain'], 0.2 * 0.1 - 0.01);
+  assert.ok(!isIndependent(['Cavity', 'Weather'], P));
 });
 
 test('BayesNet and BayesNode', () => {
