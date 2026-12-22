@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   MDP, GridMDP, genGrid, sequentialDecisionEnvironment, valueIteration, bestPolicy, policyIteration,
   policyEvaluation, POMDP, pomdpValueIteration, updateBelief, pomdpLookahead, mulberry32, WEST,
-  removeDominated, alphaAdvantage,
+  removeDominated, alphaAdvantage, valueIterationSequence,
 } from '../mdp.js';
 
 const env1 = new GridMDP([[-0.1, -0.1, -0.1, +1], [-0.1, null, -0.1, -1], [-0.1, -0.1, -0.1, -0.1]], [[3, 2], [3, 1]]);
@@ -35,6 +35,27 @@ test('valueIteration on the 4x3 world (Figure 17.3)', () => {
     '0,2': -6.1064293596058830, '1,0': -7.1012549580376760, '0,0': -8.5872244532783200,
     '1,2': -3.9653547121245810, '2,0': -5.3099468802901630, '2,1': -3.3543366255753995,
     '2,2': -1.7383376462930498 });
+});
+
+test('valueIterationSequence, with the reward of the state or on the transitions (Figure 17.3)', () => {
+  const mdp = sequentialDecisionEnvironment;
+  let V = valueIterationSequence(mdp, 3);
+  assert.equal(V.length, 4);
+  assert.deepEqual(V[0], new Map([...mdp.states].map((s) => [s, 0])));
+  // V_1 is the reward of each state, and V_2(2,2) = -0.04 + 0.9 (0.8 * 1 - 0.1 * 0.04 - 0.1 * 0.04)
+  assert.deepEqual(V[1], new Map([...mdp.states].map((s) => [s, mdp.R(s)])));
+  assert.ok(Math.abs(V[2].get('2,2') - (-0.04 + 0.9 * (0.8 - 0.008))) <= 1e-12);
+  // with the default reward the sequence tends to the result of valueIteration
+  approxMap(valueIterationSequence(mdp, 300)[300], Object.fromEntries(valueIteration(mdp, 1e-9)));
+
+  // [Figure 17.3] the utilities of the 4x3 world for gamma = 1, with the rewards on the
+  // transitions: -0.04 for each step and +1 or -1 for the one into a terminal
+  const world = new GridMDP(genGrid(), [[3, 2], [3, 1]], [0, 0], 1);
+  const reward = (s, a, s1) => world.R(s) + (world.terminals.has(s1) ? world.R(s1) : 0);
+  V = valueIterationSequence(world, 200, reward);
+  approxMap(V[200], {
+    '3,2': 0, '3,1': 0, '0,2': 0.812, '1,2': 0.868, '2,2': 0.918, '0,1': 0.762, '2,1': 0.660,
+    '0,0': 0.705, '1,0': 0.655, '2,0': 0.611, '3,0': 0.388 }, 5e-4);
 });
 
 test('bestPolicy follows the utilities (Figure 17.2)', () => {

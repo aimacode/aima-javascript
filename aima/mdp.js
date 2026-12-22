@@ -162,6 +162,38 @@ export function valueIteration(mdp, epsilon = 0.001) {
   }
 }
 
+/**
+ * [Figure 17.6] The first k steps of value iteration, as the array [V_0, ..., V_k] of the
+ * utility estimates, each a Map from states to numbers. Each step is the Bellman update of the
+ * 4th edition, with the reward on the transitions:
+ * V_i+1(s) = max_a sum_s' P(s' | s, a) [R(s, a, s') + gamma V_i(s')].
+ * reward is the function R(s, a, s'); by default it is mdp.R(s), the reward of the state that is
+ * left, and then the update is the one of valueIteration, so that V_k tends to its result. A
+ * terminal state, where no action applies, has value R(s) with the default reward and 0 with a
+ * given one (the reward of reaching it being on the transitions into it). V_0 is U0, or 0 in
+ * every state.
+ */
+export function valueIterationSequence(mdp, k, reward = null, U0 = null) {
+  const gamma = mdp.gamma;
+  const V = [U0 ? new Map(U0) : new Map([...mdp.states].map((s) => [s, 0]))];
+  for (let i = 0; i < k; i++) {
+    const U = V[V.length - 1], U1 = new Map();
+    for (const s of mdp.states) {
+      const actions = mdp.actions(s).filter((a) => a !== null && a !== undefined);
+      if (!actions.length) { U1.set(s, reward ? 0 : mdp.R(s)); continue; }
+      let best = -Infinity;
+      for (const a of actions) {
+        let sum = 0;
+        for (const [p, s1] of mdp.T(s, a)) sum += p * (reward ? reward(s, a, s1) + gamma * U.get(s1) : U.get(s1));
+        if (sum > best) best = sum;
+      }
+      U1.set(s, reward ? best : mdp.R(s) + gamma * best);
+    }
+    V.push(U1);
+  }
+  return V;
+}
+
 /** The expected utility of doing a in state s according to U. */
 export function expectedUtility(a, s, U, mdp) {
   let sum = 0;
