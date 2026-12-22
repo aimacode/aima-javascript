@@ -4,7 +4,7 @@ import {
   words, unicodeWords, canonicalize, UnigramWordModel, NgramWordModel, NgramCharModel, UnigramCharModel, viterbiSegment,
   IRSystem, UnixConsultant, shiftEncode, rot13, bigrams, ShiftDecoder, PermutationDecoder, Page, HITS,
   relevantPages, expandPages, Rules, Lexicon, Grammar, ProbRules, ProbLexicon, ProbGrammar, E0, E_, E_Prob_Chomsky,
-  E_Prob_Chomsky_, Chart, CYKParse, subspan, parseTreebank, treeWords, treeTraces, sentenceTree,
+  E_Prob_Chomsky_, Chart, CYKParse, insideProbability, subspan, parseTreebank, treeWords, treeTraces, sentenceTree,
   astarSearchParsing, beamSearchParsing,
 } from '../nlp.js';
 import { E_Prob, toCnfGrammar } from '../nlp.js';
@@ -161,6 +161,25 @@ test('CYK-PARSE: the most probable parse of each span', () => {
   const P2 = CYKParse(['astronomers', 'saw', 'stars'], E_Prob_Chomsky_);
   assert.ok(Math.abs(P2.get('NP,0,2') - 0.6 * 0.18 * 0.5) < 1e-12);
   assert.deepEqual([...subspan(3)].slice(0, 4), [[1, 1, 2], [2, 2, 3], [1, 1, 3], [1, 2, 3]]);
+});
+
+test('insideProbability: the probability of a sentence summed over its parses (Section 23.3)', () => {
+  const near = (a, b) => assert.ok(Math.abs(a - b) <= 1e-12, `${a} != ${b}`);
+  // a sentence with one parse tree: the inside probability is that of CYKParse
+  const ws = ['the', 'robot', 'is', 'good'];
+  near(insideProbability(ws, E_Prob_Chomsky), CYKParse(ws, E_Prob_Chomsky).get('S,0,4'));
+  near(insideProbability(ws, E_Prob_Chomsky), 1 * (0.6 * 0.5 * 0.4) * (0.5 * 0.5 * 0.5));
+  // a grammar that is not in CNF is converted first: "he is" has the only parse
+  // S -> NP VP, NP -> Pronoun, VP -> Verb
+  near(insideProbability(['he', 'is'], E_Prob), 0.6 * (0.2 * 0.3) * (0.3 * 0.5));
+  // the PP attaches to the VP or to the NP: the probability is the sum of the two trees
+  const he = 0.2 * 0.3, is = 0.3 * 0.5, theRobot = 0.15 * 0.5 * 0.4;
+  const pp = 1 * 0.3 * (0.15 * 0.5 * 0.2);
+  const vpAttachment = 0.15 * (0.2 * is * theRobot) * pp;
+  const npAttachment = 0.2 * is * (0.15 * theRobot * pp);
+  near(insideProbability('he is the robot in the fence'.split(' '), E_Prob), 0.6 * he * (vpAttachment + npAttachment));
+  // a sentence the grammar does not generate
+  assert.equal(insideProbability(['is', 'he'], E_Prob), 0);
 });
 
 test('SENTENCE-TREE: the treebank tree with its traces', () => {

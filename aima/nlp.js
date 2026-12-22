@@ -642,6 +642,32 @@ export function CYKParse(ws, grammar) {
   return P;
 }
 
+/**
+ * [Section 23.3] The probability P(ws) that the ProbGrammar assigns to the sentence ws, summed
+ * over all its parse trees with root S, by the inside algorithm: the dynamic program of CYKParse
+ * with a sum in place of the max, so that P(X, start, length) is the probability that X derives
+ * the length words from start on. A grammar that is not in Chomsky normal form is first converted
+ * with toCnfGrammar, which keeps the probability of every sentence.
+ */
+export function insideProbability(ws, grammar, S = 'S') {
+  const isCnf = Object.values(grammar.rules).every((alts) => alts.every(([rhs]) => rhs.length === 2
+    && rhs.every((x) => x in grammar.rules || x in grammar.lexicon)));
+  if (!isCnf) grammar = toCnfGrammar(grammar, S);
+  const N = ws.length, P = new Map(), get = (X, s, l) => P.get(`${X},${s},${l}`) ?? 0;
+  const add = (X, s, l, p) => P.set(`${X},${s},${l}`, get(X, s, l) + p);
+  ws.forEach((w, i) => { for (const [X, p] of grammar.categories.get(w) ?? []) add(X, i, 1, p); });
+  const rules = grammar.cnfRules();
+  for (let length = 2; length <= N; length++) {
+    for (let start = 0; start + length <= N; start++) {
+      for (let len1 = 1; len1 < length; len1++) {
+        const len2 = length - len1;
+        for (const [X, Y, Z, p] of rules) add(X, start, length, get(Y, start, len1) * get(Z, start + len1, len2) * p);
+      }
+    }
+  }
+  return get(S, 0, N);
+}
+
 /** All the [i, j, k] with i <= j < k covering the spans of 2 to N words (1-based). */
 export function* subspan(N) {
   for (let length = 2; length <= N; length++) {

@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import {
   RNG, DTAgentProgram, ProbDist, JointProbDist, eventValues, enumerateJointAsk, enumerateJoint, BayesNode, BayesNet,
   DiscreteBayesNet, readBif, insurance, burglary, sprinkler, gaussianProbability, logisticProbability,
-  ContinuousBayesNode, enumerationAsk, eliminationAsk, priorSample, consistentWith, rejectionSampling,
+  ContinuousBayesNode, enumerationAsk, enumerateAll, eliminationAsk, priorSample, consistentWith, rejectionSampling,
   likelihoodWeighting, gibbsAsk, HiddenMarkovModel, forward, forwardBackward, viterbi, fixedLagSmoothing,
   particleFiltering, KalmanFilter, kalmanFilter, DynamicBayesNet, om, generateCitationWorld, generateSeismicWorld,
   generateRadarWorld, FONT, render, generateImage, letterBigramModel, generateMarkovLetters, DecisionNetwork,
-  InformationGatheringAgent, generateLetters, uniformEarth,
+  InformationGatheringAgent, generateLetters, uniformEarth, markovBlanket, dSeparated,
+  forwardLikelihood,
 } from '../probability.js';
 import { hmmSample, hmmMixture, mazeHmm } from '../probability.js';
 import { ProbabilisticWumpusAgent } from '../probability.js';
@@ -69,6 +70,79 @@ test('enumerationAsk and eliminationAsk agree with the book (Section 13.3)', () 
     assert.equal(ask('Burglary', { JohnCalls: true }, burglary).showApprox(), 'false: 0.984, true: 0.0163');
     close(ask('Cloudy', { Rain: true }, sprinkler).get(true), 0.8);
   }
+});
+
+test('eliminationAsk with an elimination order and a trace of the factor scopes (Section 13.3.2)', () => {
+  const e = { JohnCalls: true, MaryCalls: true };
+  // the default order sums out Alarm, which makes f(B, E), and then Earthquake, which makes f(B)
+  let trace = [];
+  assert.equal(eliminationAsk('Burglary', e, burglary, { trace }).showApprox(), 'false: 0.716, true: 0.284');
+  assert.deepEqual(trace, [['Alarm', new Set(['Burglary', 'Earthquake'])], ['Earthquake', new Set(['Burglary'])]]);
+  // summing out Earthquake first makes f(A, B) instead, with the same answer
+  trace = [];
+  assert.equal(eliminationAsk('Burglary', e, burglary, { order: ['Earthquake', 'Alarm'], trace }).showApprox(),
+    'false: 0.716, true: 0.284');
+  assert.deepEqual(trace, [['Earthquake', new Set(['Alarm', 'Burglary'])], ['Alarm', new Set(['Burglary'])]]);
+  // with no evidence the calls are hidden too: summed out first they leave factors of Alarm
+  // alone, and every order gives the prior
+  const permutations = (xs) => (xs.length <= 1 ? [xs]
+    : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p])));
+  for (const order of permutations(['Earthquake', 'Alarm', 'JohnCalls', 'MaryCalls'])) {
+    trace = [];
+    close(eliminationAsk('Burglary', {}, burglary, { order, trace }).get(true), 0.001);
+    assert.deepEqual(trace.map(([v]) => v), order);
+  }
+  trace = [];
+  eliminationAsk('Burglary', {}, burglary, { order: ['JohnCalls', 'MaryCalls', 'Alarm', 'Earthquake'], trace });
+  assert.deepEqual(trace.map(([, scope]) => scope),
+    [new Set(['Alarm']), new Set(['Alarm']), new Set(['Burglary', 'Earthquake']), new Set(['Burglary'])]);
+  assert.throws(() => eliminationAsk('Burglary', { JohnCalls: true }, burglary, { order: ['Alarm'] }));
+});
+
+test('markovBlanket (Section 13.2.1)', () => {
+  // [Figure 13.2] the alarm screens the burglary from the calls
+  assert.deepEqual(markovBlanket(burglary, 'Alarm'), new Set(['Burglary', 'Earthquake', 'JohnCalls', 'MaryCalls']));
+  assert.deepEqual(markovBlanket(burglary, 'Burglary'), new Set(['Earthquake', 'Alarm']));
+  assert.deepEqual(markovBlanket(burglary, 'JohnCalls'), new Set(['Alarm']));
+  // [Figure 13.15a] Rain is in the blanket of Sprinkler as the other parent of WetGrass
+  assert.deepEqual(markovBlanket(sprinkler, 'Sprinkler'), new Set(['Cloudy', 'Rain', 'WetGrass']));
+});
+
+test('dSeparated (Section 13.2.1)', () => {
+  // [Figure 13.2] the causes of the alarm are independent until it, or a call it makes, is observed
+  assert.ok(dSeparated(burglary, 'Burglary', 'Earthquake'));
+  assert.ok(!dSeparated(burglary, 'Burglary', 'Earthquake', 'Alarm'));
+  assert.ok(!dSeparated(burglary, 'Burglary', 'Earthquake', ['MaryCalls']));
+  assert.ok(!dSeparated(burglary, 'JohnCalls', 'MaryCalls'));
+  assert.ok(dSeparated(burglary, 'JohnCalls', 'MaryCalls', 'Alarm'));
+  assert.ok(dSeparated(burglary, ['Burglary', 'Earthquake'], ['JohnCalls', 'MaryCalls'], 'Alarm'));
+  // [Figure 13.15a] Sprinkler and Rain have the common cause Cloudy and the common effect WetGrass
+  assert.ok(!dSeparated(sprinkler, 'Sprinkler', 'Rain'));
+  assert.ok(dSeparated(sprinkler, 'Sprinkler', 'Rain', 'Cloudy'));
+  assert.ok(!dSeparated(sprinkler, 'Sprinkler', 'Rain', ['Cloudy', 'WetGrass']));
+  assert.ok(dSeparated(sprinkler, 'Cloudy', 'WetGrass', ['Sprinkler', 'Rain']));
+});
+
+test('d-separation implies conditional independence', () => {
+  // whenever X and Y are d-separated by Z, P(X | y, z) = P(X | z) for all the values of positive probability
+  const subsets = (xs) => xs.reduce((acc, x) => [...acc, ...acc.map((s) => [...s, x])], [[]]);
+  const assignments = (n) => Array.from({ length: 2 ** n }, (_, m) => Array.from({ length: n }, (_, i) => Boolean((m >> i) & 1)));
+  let checked = 0;
+  for (const bn of [burglary, sprinkler]) {
+    bn.variables.forEach((X, i) => bn.variables.slice(i + 1).forEach((Y) => {
+      for (const Z of subsets(bn.variables.filter((v) => v !== X && v !== Y))) {
+        if (!dSeparated(bn, X, Y, Z)) continue;
+        for (const [y, ...zs] of assignments(Z.length + 1)) {
+          const z = Object.fromEntries(Z.map((v, k) => [v, zs[k]])), yz = { ...z, [Y]: y };
+          // impossible evidence, e.g., wet grass with no sprinkler and no rain
+          if (enumerateAll(bn.variables, yz, bn) === 0) continue;
+          close(enumerationAsk(X, yz, bn).get(true), enumerationAsk(X, z, bn).get(true));
+          checked++;
+        }
+      }
+    }));
+  }
+  assert.ok(checked > 0);
 });
 
 test('discrete networks, BIF reading and the insurance network', () => {
@@ -150,6 +224,29 @@ test('forwardBackward smooths in time order (Figure 14.4)', () => {
   closeAll(sv.map((v) => v[0]), [0.8673, 0.8204, 0.3075, 0.8204, 0.8673]);
   const ev = [true, true, false];
   closeAll(forwardBackward(hmm, ev).map((v) => v[0]), bruteSmoothing(hmm, ev).slice(1), 1e-9);
+});
+
+test('forwardLikelihood (Section 14.2.1)', () => {
+  // [Figure 14.2] the umbrella world, with the prior <0.5, 0.5> of Rain_0
+  const hmm = umbrella();
+  close(forwardLikelihood(hmm, []), 1);
+  close(forwardLikelihood(hmm, [true]), 0.55);
+  // the unnormalized message after day 1 is <0.45, 0.1>, its prediction <0.345, 0.205>, and the
+  // umbrella of day 2 weights it to <0.3105, 0.041>
+  close(forwardLikelihood(hmm, [true, true]), 0.3515);
+  // the likelihoods of all the evidence sequences of a given length sum to 1, and each is the
+  // sum over the hidden sequences of the joint probability
+  const sequences = (t) => Array.from({ length: 2 ** t }, (_, m) => Array.from({ length: t }, (_, i) => Boolean((m >> i) & 1)));
+  for (let t = 1; t <= 4; t++) close(sequences(t).reduce((s, ev) => s + forwardLikelihood(hmm, ev), 0), 1);
+  const ev = [true, true, false, true];
+  let joint = 0;
+  for (const bits of sequences(ev.length + 1)) {
+    const x = bits.map((b) => (b ? 0 : 1));
+    let p = hmm.prior[x[0]];
+    ev.forEach((e, i) => { p *= hmm.transitionModel[x[i]][x[i + 1]] * hmm.sensorDist(e)[x[i + 1]]; });
+    joint += p;
+  }
+  close(forwardLikelihood(hmm, ev), joint);
 });
 
 test('viterbi finds the most likely sequence (Figure 14.5)', () => {
