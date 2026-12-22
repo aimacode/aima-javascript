@@ -117,6 +117,11 @@ test('corePoint and isCoreEmpty', () => {
   // a superadditive game with a large core: the point found is in it
   const square = (c) => c.size ** 2;
   assert.ok(isInCore(['a', 'b', 'c'], square, corePoint(['a', 'b', 'c'], square)));
+  // games of 6 players, which have 63 coalitions: a weighted majority with an empty core, and the
+  // convex game of the squares, whose core is not empty
+  const six = [0, 1, 2, 3, 4, 5], weights = [3, 3, 3, 3, 1, 1];
+  assert.ok(isCoreEmpty(six, (c) => ([...c].reduce((s, i) => s + weights[i], 0) >= 10 ? 1 : 0)));
+  assert.ok(isInCore(six, square, corePoint(six, square)));
 });
 
 // the game tree of a two-player zero-sum Game, in the form of backwardInduction
