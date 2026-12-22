@@ -733,6 +733,19 @@ export function forwardBackward(HMM, ev) {
 }
 
 /**
+ * [Section 14.2.1] The likelihood P(e_1:t) of the evidence sequence ev under the HMM, by the
+ * forward recursion without the normalization: the message l_1:t(x_t) = P(x_t, e_1:t) follows
+ * l_1:t+1 = P(e_t+1 | X_t+1) sum_x_t P(X_t+1 | x_t) l_1:t(x_t), starting from the prior of X_0,
+ * and the likelihood is the sum of the entries of the last message (1 when ev is empty). With the
+ * umbrella world of Figure 14.2 and the prior <0.5, 0.5>, P(u_1) = 0.5 * 0.9 + 0.5 * 0.2 = 0.55.
+ */
+export function forwardLikelihood(HMM, ev) {
+  let message = HMM.prior;
+  for (const e of ev) message = elementWiseProduct(HMM.sensorDist(e), predict(HMM.transitionModel, message));
+  return message.reduce((a, b) => a + b, 0);
+}
+
+/**
  * The Viterbi algorithm [Section 14.2.3]: the most likely state sequence
  * (in HMM.states, true = first state for two states) and the probabilities of its prefixes.
  */

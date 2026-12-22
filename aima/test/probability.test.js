@@ -8,6 +8,7 @@ import {
   particleFiltering, KalmanFilter, kalmanFilter, DynamicBayesNet, om, generateCitationWorld, generateSeismicWorld,
   generateRadarWorld, FONT, render, generateImage, letterBigramModel, generateMarkovLetters, DecisionNetwork,
   InformationGatheringAgent, generateLetters, uniformEarth, markovBlanket, dSeparated,
+  forwardLikelihood,
 } from '../probability.js';
 import { hmmSample, hmmMixture, mazeHmm } from '../probability.js';
 import { ProbabilisticWumpusAgent } from '../probability.js';
@@ -223,6 +224,29 @@ test('forwardBackward smooths in time order (Figure 14.4)', () => {
   closeAll(sv.map((v) => v[0]), [0.8673, 0.8204, 0.3075, 0.8204, 0.8673]);
   const ev = [true, true, false];
   closeAll(forwardBackward(hmm, ev).map((v) => v[0]), bruteSmoothing(hmm, ev).slice(1), 1e-9);
+});
+
+test('forwardLikelihood (Section 14.2.1)', () => {
+  // [Figure 14.2] the umbrella world, with the prior <0.5, 0.5> of Rain_0
+  const hmm = umbrella();
+  close(forwardLikelihood(hmm, []), 1);
+  close(forwardLikelihood(hmm, [true]), 0.55);
+  // the unnormalized message after day 1 is <0.45, 0.1>, its prediction <0.345, 0.205>, and the
+  // umbrella of day 2 weights it to <0.3105, 0.041>
+  close(forwardLikelihood(hmm, [true, true]), 0.3515);
+  // the likelihoods of all the evidence sequences of a given length sum to 1, and each is the
+  // sum over the hidden sequences of the joint probability
+  const sequences = (t) => Array.from({ length: 2 ** t }, (_, m) => Array.from({ length: t }, (_, i) => Boolean((m >> i) & 1)));
+  for (let t = 1; t <= 4; t++) close(sequences(t).reduce((s, ev) => s + forwardLikelihood(hmm, ev), 0), 1);
+  const ev = [true, true, false, true];
+  let joint = 0;
+  for (const bits of sequences(ev.length + 1)) {
+    const x = bits.map((b) => (b ? 0 : 1));
+    let p = hmm.prior[x[0]];
+    ev.forEach((e, i) => { p *= hmm.transitionModel[x[i]][x[i + 1]] * hmm.sensorDist(e)[x[i + 1]]; });
+    joint += p;
+  }
+  close(forwardLikelihood(hmm, ev), joint);
 });
 
 test('viterbi finds the most likely sequence (Figure 14.5)', () => {
