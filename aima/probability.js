@@ -526,28 +526,45 @@ export function pointwiseProduct(factors, bn) {
   return factors.reduce((f, g) => f.pointwiseProduct(g, bn));
 }
 
-/** Eliminate a variable from the factors that mention it. */
-export function sumOut(v, factors, bn) {
+/** Eliminate a variable from the factors that mention it; if trace is an array, push onto it the
+ * pair [v, scope], scope being the Set of the variables of the new factor. */
+export function sumOut(v, factors, bn, trace = null) {
   const result = [], varFactors = [];
   for (const f of factors) (f.variables.includes(v) ? varFactors : result).push(f);
   result.push(pointwiseProduct(varFactors, bn).sumOut(v, bn));
+  if (trace) trace.push([v, new Set(result[result.length - 1].variables)]);
   return result;
 }
 
 /** ELIMINATION-ASK [Figure 13.13]: P(X | e) by variable elimination; when e observes X,
  * the factors are built without that observation and the values of X that contradict it
- * get probability 0, so the result is a point mass on the observed value. */
-export function eliminationAsk(X, e, bn) {
+ * get probability 0, so the result is a point mass on the observed value.
+ * By default the hidden variables are summed out in the reverse of the order of bn.variables,
+ * as in the figure; options.order, an array of the hidden variables, gives another elimination
+ * order (the product, then the sum, of section 13.3.2), and then the factors of all the variables
+ * are made first. If options.trace is an array, each elimination pushes onto it the pair
+ * [v, scope], where scope is the Set of the variables of the factor that summing out v creates. */
+export function eliminationAsk(X, e, bn, { order = null, trace = null } = {}) {
   if (X in e) {
     const { [X]: observed, ...rest } = e;
-    const Q = eliminationAsk(X, rest, bn);
+    const Q = eliminationAsk(X, rest, bn, { order, trace });
     for (const xi of Q.values) if (xi !== observed) Q.set(xi, 0);
     return Q.normalize();
   }
+  const isHidden = (v) => v !== X && !(v in e);
   let factors = [];
-  for (const v of [...bn.variables].reverse()) {
-    factors.push(makeFactor(v, e, bn));
-    if (v !== X && !(v in e)) factors = sumOut(v, factors, bn);
+  if (order === null) {
+    for (const v of [...bn.variables].reverse()) {
+      factors.push(makeFactor(v, e, bn));
+      if (isHidden(v)) factors = sumOut(v, factors, bn, trace);
+    }
+  } else {
+    const hidden = bn.variables.filter(isHidden);
+    if (order.length !== hidden.length || !hidden.every((v) => order.includes(v))) {
+      throw new Error(`the order must list each hidden variable once: ${hidden.join(', ')}`);
+    }
+    factors = bn.variables.map((v) => makeFactor(v, e, bn));
+    for (const v of order) factors = sumOut(v, factors, bn, trace);
   }
   const f = pointwiseProduct(factors, bn);
   // map the string keys back to the values of X

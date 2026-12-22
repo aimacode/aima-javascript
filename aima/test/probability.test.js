@@ -71,6 +71,33 @@ test('enumerationAsk and eliminationAsk agree with the book (Section 13.3)', () 
   }
 });
 
+test('eliminationAsk with an elimination order and a trace of the factor scopes (Section 13.3.2)', () => {
+  const e = { JohnCalls: true, MaryCalls: true };
+  // the default order sums out Alarm, which makes f(B, E), and then Earthquake, which makes f(B)
+  let trace = [];
+  assert.equal(eliminationAsk('Burglary', e, burglary, { trace }).showApprox(), 'false: 0.716, true: 0.284');
+  assert.deepEqual(trace, [['Alarm', new Set(['Burglary', 'Earthquake'])], ['Earthquake', new Set(['Burglary'])]]);
+  // summing out Earthquake first makes f(A, B) instead, with the same answer
+  trace = [];
+  assert.equal(eliminationAsk('Burglary', e, burglary, { order: ['Earthquake', 'Alarm'], trace }).showApprox(),
+    'false: 0.716, true: 0.284');
+  assert.deepEqual(trace, [['Earthquake', new Set(['Alarm', 'Burglary'])], ['Alarm', new Set(['Burglary'])]]);
+  // with no evidence the calls are hidden too: summed out first they leave factors of Alarm
+  // alone, and every order gives the prior
+  const permutations = (xs) => (xs.length <= 1 ? [xs]
+    : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p])));
+  for (const order of permutations(['Earthquake', 'Alarm', 'JohnCalls', 'MaryCalls'])) {
+    trace = [];
+    close(eliminationAsk('Burglary', {}, burglary, { order, trace }).get(true), 0.001);
+    assert.deepEqual(trace.map(([v]) => v), order);
+  }
+  trace = [];
+  eliminationAsk('Burglary', {}, burglary, { order: ['JohnCalls', 'MaryCalls', 'Alarm', 'Earthquake'], trace });
+  assert.deepEqual(trace.map(([, scope]) => scope),
+    [new Set(['Alarm']), new Set(['Alarm']), new Set(['Burglary', 'Earthquake']), new Set(['Burglary'])]);
+  assert.throws(() => eliminationAsk('Burglary', { JohnCalls: true }, burglary, { order: ['Alarm'] }));
+});
+
 test('markovBlanket (Section 13.2.1)', () => {
   // [Figure 13.2] the alarm screens the burglary from the calls
   assert.deepEqual(markovBlanket(burglary, 'Alarm'), new Set(['Burglary', 'Earthquake', 'JohnCalls', 'MaryCalls']));
