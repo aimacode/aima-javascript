@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BayesNet, enumerationAsk, ProbDist, DecisionNetwork, InformationGatheringAgent,
+  BayesNet, enumerationAsk, DecisionNetwork, InformationGatheringAgent,
 } from '../probability.js';
 import { mulberry32 } from '../mdp.js';
 
@@ -199,37 +199,6 @@ test('ch16_ex7: the candy network with 70% strawberry', () => {
   close(enumerationAsk('Red', {}, candy(0.7, 0.8, 0.8, 0.9, 0.9)).get(true), 0.59);
 });
 
-/** A decision network whose actions fix a root node of the Bayes net: the evidence is a list of
- * 'Variable=value' strings, infer gives the distribution of the outcome (or of an observable)
- * and the expected utility of a "variable" (as InformationGatheringAgent asks) is the MEU. */
-class BooleanDecisionNetwork extends DecisionNetwork {
-  constructor(bn, decision, outcome, utility) {
-    const infer = (target, evidence, net) => {
-      const e = Object.fromEntries(evidence.map((s) => s.split('=')).map(([k, v]) => [k, v === 'true']));
-      const X = typeof target === 'string' ? target : target.variable;
-      const name = X === decision || ['true', 'false'].includes(String(target)) ? outcome : X;
-      const actionFixed = typeof target === 'boolean' ? { ...e, [decision]: target } : e;
-      const P = enumerationAsk(name, actionFixed, net.bn);
-      return new ProbDist(name, new Map([true, false].map((v) => [name === outcome ? v : `${name}=${v}`, P.get(v)])));
-    };
-    super(null, infer);
-    Object.assign(this, { bn, decision, outcome, utility });
-    this.nodes = bn.nodes.filter((n) => n.variable !== decision && n.variable !== outcome);
-  }
-
-  getUtility(action, outcomeValue) { return this.utility(action, outcomeValue); }
-
-  /** The expected utility of the Boolean action given the evidence list. */
-  euOf(action, evidence) { return DecisionNetwork.prototype.getExpectedUtility.call(this, action, evidence); }
-
-  /** The maximum expected utility over the two actions. */
-  getExpectedUtility(variable, evidence) {
-    return typeof variable === 'boolean' ? this.euOf(variable, evidence) : Math.max(this.euOf(true, evidence), this.euOf(false, evidence));
-  }
-
-  bestAction(evidence = []) { return this.euOf(true, evidence) >= this.euOf(false, evidence); }
-}
-
 class Observer extends InformationGatheringAgent {
   integratePercept(percept) { return percept; }
   cost() { return 1; }
@@ -243,16 +212,19 @@ test('ch16_ex20: a decision network picks the best action and every VPI is nonne
     ['Smell', 'Weather', { T: 0.6, F: 0.4 }], ['Wet', 'Act Weather', { 'T,T': 0.1, 'T,F': 0.05, 'F,T': 0.95, 'F,F': 0.05 }],
   ]);
   // Act is taking the umbrella: -1 for carrying it, -10 for getting wet
-  const net = new BooleanDecisionNetwork(bn, 'Act', 'Wet', (act, wet) => (act ? -1 : 0) + (wet ? -10 : 0));
-  const eu = (act, e) => joint(['Wet'], { Act: act, ...e }, bn).reduce((t, [ev, p]) => t + p * net.utility(act, ev.Wet), 0);
-  for (const evidence of [[], ['Forecast=true'], ['Forecast=false']]) {
-    const e = Object.fromEntries(evidence.map((s) => [s.split('=')[0], s.endsWith('true')]));
-    close(net.euOf(true, evidence), eu(true, e));
-    assert.equal(net.bestAction(evidence), eu(true, e) >= eu(false, e));
+  const net = new DecisionNetwork('Act', enumerationAsk, [true, false], (act, s) => (act ? -1 : 0) + (s.Wet ? -10 : 0), ['Wet'],
+    bn.nodes.filter((n) => n.variable !== 'Act').map((n) => [n.variable, n.parents, n.cpt]));
+  const eu = (act, e) => joint(['Wet'], { Act: act, ...e }, bn).reduce((t, [ev, p]) => t + p * net.utility(act, ev), 0);
+  for (const e of [{}, { Forecast: true }, { Forecast: false }]) {
+    close(net.getExpectedUtility(true, e), eu(true, e));
+    assert.equal(net.bestAction(e), eu(true, e) >= eu(false, e));
   }
-  assert.equal(net.bestAction(['Forecast=true']), true);
-  assert.equal(net.bestAction(['Forecast=false']), false);
-  const agent = new Observer(net, net.infer);
+  assert.equal(net.bestAction({ Forecast: true }), true);
+  assert.equal(net.bestAction({ Forecast: false }), false);
+  // the observable variables are the chance nodes but the outcome, which depends on the action;
+  // their posterior, before the action is chosen, is the one of bn, where Act is a root
+  const agent = new Observer(net, (X, e) => enumerationAsk(X, e, bn));
+  agent.variables = net.nodes.filter((n) => n.variable !== 'Wet');
   for (const v of agent.variables) assert.ok(agent.vpi(v) >= -1e-12, v.variable);
   assert.ok(agent.vpi(net.nodes.find((n) => n.variable === 'Weather')) > 0);
 });
@@ -262,30 +234,31 @@ test('ch16_ex21: buying the textbook', () => {
   const bn = new BayesNet([
     ['B', '', 0.5], ['M', 'B', { T: 0.9, F: 0.7 }], ['P', 'B M', { 'T,T': 0.9, 'T,F': 0.5, 'F,T': 0.8, 'F,F': 0.3 }],
   ]);
-  const net = new BooleanDecisionNetwork(bn, 'B', 'P', (buy, pass) => (buy ? -100 : 0) + (pass ? 2000 : 0));
+  const net = new DecisionNetwork('B', enumerationAsk, [true, false], (buy, s) => (buy ? -100 : 0) + (s.P ? 2000 : 0), ['P'],
+    bn.nodes.filter((n) => n.variable !== 'B').map((n) => [n.variable, n.parents, n.cpt]));
   const pPass = (pm, pp, pnp) => pm * pp + (1 - pm) * pnp;
-  close(net.euOf(true, []), pPass(0.9, 0.9, 0.5) * 2000 - 100, 1e-6);
-  close(net.euOf(false, []), pPass(0.7, 0.8, 0.3) * 2000, 1e-6);
+  close(net.getExpectedUtility(true), pPass(0.9, 0.9, 0.5) * 2000 - 100, 1e-6);
+  close(net.getExpectedUtility(false), pPass(0.7, 0.8, 0.3) * 2000, 1e-6);
   assert.equal(net.bestAction(), true);
   // as in the community answer
-  close(net.euOf(true, []), 1620, 1e-6);
-  close(net.euOf(false, []), 1300, 1e-6);
+  close(net.getExpectedUtility(true), 1620, 1e-6);
+  close(net.getExpectedUtility(false), 1300, 1e-6);
 });
 
 // 16-Making-Simple-Decisions/ex_23
 test('ch16_ex23: the used car, Bayes for the test and its value of information', () => {
   const bn = new BayesNet([['Buy', '', 0.5], ['Good', '', 0.7], ['Pass', 'Good', { T: 0.8, F: 0.35 }]]);
   // buying a good car gains 2000 - 1500, a bad one needs 700 of repairs
-  const net = new BooleanDecisionNetwork(bn, 'Buy', 'Good', (buy, good) => (buy ? (good ? 500 : -200) : 0));
+  const net = new DecisionNetwork('Buy', enumerationAsk, [true, false], (buy, s) => (buy ? (s.Good ? 500 : -200) : 0), ['Good'],
+    bn.nodes.filter((n) => n.variable !== 'Buy').map((n) => [n.variable, n.parents, n.cpt]));
   const pPass = 0.7 * 0.8 + 0.3 * 0.35;
   close(enumerationAsk('Good', { Pass: true }, bn).get(true), (0.7 * 0.8) / pPass);
   close(enumerationAsk('Good', { Pass: false }, bn).get(true), (0.7 * 0.2) / (1 - pPass));
-  close(net.euOf(true, []), 0.7 * 500 - 0.3 * 200, 1e-9);
-  const meu = (evidence) => Math.max(net.euOf(true, evidence), net.euOf(false, evidence));
-  const withTest = pPass * meu(['Pass=true']) + (1 - pPass) * meu(['Pass=false']);
-  const agent = new Observer(net, net.infer);
+  close(net.getExpectedUtility(true), 0.7 * 500 - 0.3 * 200, 1e-9);
+  const withTest = pPass * net.meu({ Pass: true }) + (1 - pPass) * net.meu({ Pass: false });
+  const agent = new Observer(net, enumerationAsk);
   const vpi = agent.vpi(net.nodes.find((n) => n.variable === 'Pass'));
-  close(vpi, withTest - meu([]), 1e-9);
+  close(vpi, withTest - net.meu(), 1e-9);
   assert.ok(vpi >= -1e-12);
 });
 
