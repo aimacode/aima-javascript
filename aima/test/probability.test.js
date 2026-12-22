@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import {
   RNG, DTAgentProgram, ProbDist, JointProbDist, eventValues, enumerateJointAsk, enumerateJoint, BayesNode, BayesNet,
   DiscreteBayesNet, readBif, insurance, burglary, sprinkler, gaussianProbability, logisticProbability,
-  ContinuousBayesNode, enumerationAsk, eliminationAsk, priorSample, consistentWith, rejectionSampling,
+  ContinuousBayesNode, enumerationAsk, enumerateAll, eliminationAsk, priorSample, consistentWith, rejectionSampling,
   likelihoodWeighting, gibbsAsk, HiddenMarkovModel, forward, forwardBackward, viterbi, fixedLagSmoothing,
   particleFiltering, KalmanFilter, kalmanFilter, DynamicBayesNet, om, generateCitationWorld, generateSeismicWorld,
   generateRadarWorld, FONT, render, generateImage, letterBigramModel, generateMarkovLetters, DecisionNetwork,
-  InformationGatheringAgent, generateLetters, uniformEarth,
+  InformationGatheringAgent, generateLetters, uniformEarth, markovBlanket, dSeparated,
 } from '../probability.js';
 import { hmmSample, hmmMixture, mazeHmm } from '../probability.js';
 import { ProbabilisticWumpusAgent } from '../probability.js';
@@ -69,6 +69,52 @@ test('enumerationAsk and eliminationAsk agree with the book (Section 13.3)', () 
     assert.equal(ask('Burglary', { JohnCalls: true }, burglary).showApprox(), 'false: 0.984, true: 0.0163');
     close(ask('Cloudy', { Rain: true }, sprinkler).get(true), 0.8);
   }
+});
+
+test('markovBlanket (Section 13.2.1)', () => {
+  // [Figure 13.2] the alarm screens the burglary from the calls
+  assert.deepEqual(markovBlanket(burglary, 'Alarm'), new Set(['Burglary', 'Earthquake', 'JohnCalls', 'MaryCalls']));
+  assert.deepEqual(markovBlanket(burglary, 'Burglary'), new Set(['Earthquake', 'Alarm']));
+  assert.deepEqual(markovBlanket(burglary, 'JohnCalls'), new Set(['Alarm']));
+  // [Figure 13.15a] Rain is in the blanket of Sprinkler as the other parent of WetGrass
+  assert.deepEqual(markovBlanket(sprinkler, 'Sprinkler'), new Set(['Cloudy', 'Rain', 'WetGrass']));
+});
+
+test('dSeparated (Section 13.2.1)', () => {
+  // [Figure 13.2] the causes of the alarm are independent until it, or a call it makes, is observed
+  assert.ok(dSeparated(burglary, 'Burglary', 'Earthquake'));
+  assert.ok(!dSeparated(burglary, 'Burglary', 'Earthquake', 'Alarm'));
+  assert.ok(!dSeparated(burglary, 'Burglary', 'Earthquake', ['MaryCalls']));
+  assert.ok(!dSeparated(burglary, 'JohnCalls', 'MaryCalls'));
+  assert.ok(dSeparated(burglary, 'JohnCalls', 'MaryCalls', 'Alarm'));
+  assert.ok(dSeparated(burglary, ['Burglary', 'Earthquake'], ['JohnCalls', 'MaryCalls'], 'Alarm'));
+  // [Figure 13.15a] Sprinkler and Rain have the common cause Cloudy and the common effect WetGrass
+  assert.ok(!dSeparated(sprinkler, 'Sprinkler', 'Rain'));
+  assert.ok(dSeparated(sprinkler, 'Sprinkler', 'Rain', 'Cloudy'));
+  assert.ok(!dSeparated(sprinkler, 'Sprinkler', 'Rain', ['Cloudy', 'WetGrass']));
+  assert.ok(dSeparated(sprinkler, 'Cloudy', 'WetGrass', ['Sprinkler', 'Rain']));
+});
+
+test('d-separation implies conditional independence', () => {
+  // whenever X and Y are d-separated by Z, P(X | y, z) = P(X | z) for all the values of positive probability
+  const subsets = (xs) => xs.reduce((acc, x) => [...acc, ...acc.map((s) => [...s, x])], [[]]);
+  const assignments = (n) => Array.from({ length: 2 ** n }, (_, m) => Array.from({ length: n }, (_, i) => Boolean((m >> i) & 1)));
+  let checked = 0;
+  for (const bn of [burglary, sprinkler]) {
+    bn.variables.forEach((X, i) => bn.variables.slice(i + 1).forEach((Y) => {
+      for (const Z of subsets(bn.variables.filter((v) => v !== X && v !== Y))) {
+        if (!dSeparated(bn, X, Y, Z)) continue;
+        for (const [y, ...zs] of assignments(Z.length + 1)) {
+          const z = Object.fromEntries(Z.map((v, k) => [v, zs[k]])), yz = { ...z, [Y]: y };
+          // impossible evidence, e.g., wet grass with no sprinkler and no rain
+          if (enumerateAll(bn.variables, yz, bn) === 0) continue;
+          close(enumerationAsk(X, yz, bn).get(true), enumerationAsk(X, z, bn).get(true));
+          checked++;
+        }
+      }
+    }));
+  }
+  assert.ok(checked > 0);
 });
 
 test('discrete networks, BIF reading and the insurance network', () => {

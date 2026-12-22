@@ -352,6 +352,64 @@ export const sprinkler = new BayesNet([
 ]);
 
 // ______________________________________________________________________________
+// [Section 13.2.1] Conditional independence in Bayesian networks
+
+// a single variable name or a collection of names, as a Set
+const variableSet = (vs) => new Set(typeof vs === 'string' ? [vs] : vs);
+
+/**
+ * [Section 13.2.1] The Markov blanket of X in bn, as a Set: its parents, its children and the
+ * other parents of its children. Given its Markov blanket, X is conditionally independent of
+ * every other variable of the network.
+ */
+export function markovBlanket(bn, X) {
+  const node = bn.variableNode(X), blanket = new Set(node.parents);
+  for (const child of node.children) {
+    blanket.add(child.variable);
+    for (const p of child.parents) blanket.add(p);
+  }
+  blanket.delete(X);
+  return blanket;
+}
+
+/**
+ * [Section 13.2.1] Whether the variables X and Y of bn are d-separated by the variables Z (each
+ * a name or a collection of names), in which case X and Y are conditionally independent given Z
+ * in every distribution the network can carry. The search is the reachability one of Koller and
+ * Friedman (2009, Algorithm 3.1), a form of the Bayes ball of Shachter (1998): a trail from X is
+ * followed node by node, remembering whether it entered the node from a child (going up) or from
+ * a parent (going down). A node not in Z lets the trail through, except that a trail going down
+ * cannot turn up again; a node in Z blocks it, except that a trail going down into a node with a
+ * descendant in Z (a v-structure X -> W <- Y whose common effect W, or one of its descendants, is
+ * observed) turns up to the parents. X and Y are d-separated when no node of Y is reached.
+ */
+export function dSeparated(bn, X, Y, Z = []) {
+  X = variableSet(X); Y = variableSet(Y); Z = variableSet(Z);
+  // the nodes of Z and their ancestors: those through which a v-structure is active
+  const ancestors = new Set(), stack = [...Z];
+  while (stack.length) {
+    const v = stack.pop();
+    if (!ancestors.has(v)) { ancestors.add(v); stack.push(...bn.variableNode(v).parents); }
+  }
+  const visited = new Set(), frontier = [...X].map((x) => [x, 'up']);
+  while (frontier.length) {
+    const [v, direction] = frontier.pop();
+    if (visited.has(`${direction} ${v}`)) continue;
+    visited.add(`${direction} ${v}`);
+    if (!Z.has(v) && Y.has(v)) return false;
+    const node = bn.variableNode(v), children = node.children.map((c) => c.variable);
+    if (direction === 'up' && !Z.has(v)) {
+      for (const p of node.parents) frontier.push([p, 'up']);
+      for (const c of children) frontier.push([c, 'down']);
+    } else if (direction === 'down') {
+      if (!Z.has(v)) for (const c of children) frontier.push([c, 'down']);
+      if (ancestors.has(v)) for (const p of node.parents) frontier.push([p, 'up']);
+    }
+  }
+  return true;
+}
+
+// ______________________________________________________________________________
 // [Section 13.2.3] Hybrid Bayesian networks
 
 /** Density of a linear-Gaussian node: N(b + sum_k a_k h_k, sigma^2) at value. */
