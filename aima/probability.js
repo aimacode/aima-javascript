@@ -492,9 +492,14 @@ export function enumerateAll(variables, e, bn) {
   return bn.variableValues(Y).reduce((s, y) => s + node.p(y, e) * enumerateAll(rest, extend(e, Y, y), bn), 0);
 }
 
-/** A factor over some variables of a joint distribution [Section 13.4.2]. */
+/** A factor over some variables of a joint distribution [Section 13.4.2]; cpt is a Map from the
+ * keys of the events or, to give a factor by hand, a list of [values, p] with the values of the
+ * variables in order. */
 export class Factor {
-  constructor(variables, cpt) { this.variables = variables; this.cpt = cpt; }
+  constructor(variables, cpt) {
+    this.variables = variables;
+    this.cpt = cpt instanceof Map ? cpt : new Map([...cpt].map(([values, p]) => [key(values), p]));
+  }
 
   /** The product of two factors over the union of their variables. */
   pointwiseProduct(other, bn) {

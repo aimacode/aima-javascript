@@ -8,7 +8,7 @@ import {
   particleFiltering, KalmanFilter, kalmanFilter, DynamicBayesNet, om, generateCitationWorld, generateSeismicWorld,
   generateRadarWorld, FONT, render, generateImage, letterBigramModel, generateMarkovLetters, DecisionNetwork,
   InformationGatheringAgent, generateLetters, uniformEarth, markovBlanket, dSeparated,
-  forwardLikelihood, isIndependent,
+  forwardLikelihood, isIndependent, Factor,
 } from '../probability.js';
 import { hmmSample, hmmMixture, mazeHmm } from '../probability.js';
 import { ProbabilisticWumpusAgent } from '../probability.js';
@@ -70,6 +70,18 @@ test('isIndependent with a tolerance', () => {
   assert.ok(isIndependent(['Cavity', 'Weather'], P));
   P.set([true, 'sunny'], 0.2 * 0.6 + 0.01); P.set([true, 'rain'], 0.2 * 0.1 - 0.01);
   assert.ok(!isIndependent(['Cavity', 'Weather'], P));
+});
+
+test('Factor given by hand, its pointwise product and summing out (Figure 13.12)', () => {
+  const T = true, F = false, bn = new BayesNet();
+  const f1 = new Factor(['A', 'B'], [[[T, T], 0.3], [[T, F], 0.7], [[F, T], 0.9], [[F, F], 0.1]]);
+  const f2 = new Factor(['B', 'C'], [[[T, T], 0.2], [[T, F], 0.8], [[F, T], 0.6], [[F, F], 0.4]]);
+  const f3 = f1.pointwiseProduct(f2, bn);
+  const table = [[T, T, T, 0.06], [T, T, F, 0.24], [T, F, T, 0.42], [T, F, F, 0.28],
+    [F, T, T, 0.18], [F, T, F, 0.72], [F, F, T, 0.06], [F, F, F, 0.04]];
+  for (const [a, b, c, p] of table) close(f3.p({ A: a, B: b, C: c }), p, 1e-12);
+  const f4 = f3.sumOut('A', bn);
+  for (const [b, c, p] of [[T, T, 0.24], [T, F, 0.96], [F, T, 0.48], [F, F, 0.32]]) close(f4.p({ B: b, C: c }), p, 1e-12);
 });
 
 test('BayesNet and BayesNode', () => {
