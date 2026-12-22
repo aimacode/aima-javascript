@@ -157,11 +157,14 @@ The table has one row per algorithm, in the order of the book, and the same rows
 | 13.17 | [REJECTION-SAMPLING](https://github.com/aimacode/aima-pseudocode/blob/master/md/Rejection-Sampling.md) | [`rejectionSampling`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
 | 13.18 | [LIKELIHOOD-WEIGHTING](https://github.com/aimacode/aima-pseudocode/blob/master/md/Likelihood-Weighting.md) | [`likelihoodWeighting`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
 | 13.20 | [GIBBS-ASK](https://github.com/aimacode/aima-pseudocode/blob/master/md/Gibbs-Ask.md) | [`gibbsAsk`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
+| §13.2.1 | D-Separation | [`dSeparated`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
+| §13.2.1 | Markov-Blanket | [`markovBlanket`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
 | §13.2.3 | Hybrid-Bayesian-Network | [`ContinuousBayesNode`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
 | — | Read-BIF | [`readBif`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
 | 14.4 | [FORWARD-BACKWARD](https://github.com/aimacode/aima-pseudocode/blob/master/md/Forward-Backward.md) | [`forwardBackward`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
 | 14.6 | [FIXED-LAG-SMOOTHING](https://github.com/aimacode/aima-pseudocode/blob/master/md/Fixed-Lag-Smoothing.md) | [`fixedLagSmoothing`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
 | 14.17 | [PARTICLE-FILTERING](https://github.com/aimacode/aima-pseudocode/blob/master/md/Particle-Filtering.md) | [`particleFiltering`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
+| §14.2.1 | HMM-Likelihood | [`forwardLikelihood`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
 | §14.2.3 | Viterbi | [`viterbi`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
 | §14.4 | Kalman-Filter | [`kalmanFilter`](aima/probability.js), [`KalmanFilter`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
 | §14.5.3 | DBN-Unrolling | [`DynamicBayesNet.unroll`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
@@ -172,7 +175,7 @@ The table has one row per algorithm, in the order of the book, and the same rows
 | 15.15 | [GENERATE-MARKOV-LETTERS](https://github.com/aimacode/aima-pseudocode/blob/master/md/generate-markov-letters.md) | [`generateMarkovLetters`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
 | 16.9 | [INFORMATION-GATHERING-AGENT](https://github.com/aimacode/aima-pseudocode/blob/master/md/Information-Gathering-Agent.md) | [`InformationGatheringAgent`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
 | §16.5 | Decision-Network | [`DecisionNetwork`](aima/probability.js) | [`probability.test.js`](aima/test/probability.test.js) |
-| 17.6 | [VALUE-ITERATION](https://github.com/aimacode/aima-pseudocode/blob/master/md/Value-Iteration.md) | [`valueIteration`](aima/mdp.js) | [`mdp.test.js`](aima/test/mdp.test.js) |
+| 17.6 | [VALUE-ITERATION](https://github.com/aimacode/aima-pseudocode/blob/master/md/Value-Iteration.md) | [`valueIteration`](aima/mdp.js), [`valueIterationSequence`](aima/mdp.js) | [`mdp.test.js`](aima/test/mdp.test.js) |
 | 17.9 | [POLICY-ITERATION](https://github.com/aimacode/aima-pseudocode/blob/master/md/Policy-Iteration.md) | [`policyIteration`](aima/mdp.js) | [`mdp.test.js`](aima/test/mdp.test.js) |
 | 17.16 | [POMDP-VALUE-ITERATION](https://github.com/aimacode/aima-pseudocode/blob/master/md/POMDP-Value-Iteration.md) | [`pomdpValueIteration`](aima/mdp.js) | [`mdp.test.js`](aima/test/mdp.test.js) |
 | §17.1 | Sequential-Decision-Environment | [`sequentialDecisionEnvironment`](aima/mdp.js) | [`mdp.test.js`](aima/test/mdp.test.js) |
@@ -182,9 +185,11 @@ The table has one row per algorithm, in the order of the book, and the same rows
 | §18.2.1 | Dominant-Strategy | [`dominantStrategy`](aima/game_theory.js) | [`game_theory.test.js`](aima/test/game_theory.test.js) |
 | §18.2.1 | Iterated-Dominance | [`iteratedDominance`](aima/game_theory.js) | [`game_theory.test.js`](aima/test/game_theory.test.js) |
 | §18.2.1 | Pure-Nash-Equilibria | [`pureNashEquilibria`](aima/game_theory.js) | [`game_theory.test.js`](aima/test/game_theory.test.js) |
+| §18.2.1 | Mixed-Nash-Equilibria | [`mixedNashEquilibria`](aima/game_theory.js) | [`game_theory.test.js`](aima/test/game_theory.test.js) |
 | §18.2.1 | Zero-Sum-Game | [`solveZeroSumGame`](aima/game_theory.js) | [`game_theory.test.js`](aima/test/game_theory.test.js) |
+| §18.2.4 | Backward-Induction | [`backwardInduction`](aima/game_theory.js) | [`game_theory.test.js`](aima/test/game_theory.test.js) |
 | §18.3.2 | Shapley-Value | [`shapleyValue`](aima/game_theory.js) | [`game_theory.test.js`](aima/test/game_theory.test.js) |
-| §18.3.2 | Core | [`isInCore`](aima/game_theory.js) | [`game_theory.test.js`](aima/test/game_theory.test.js) |
+| §18.3.2 | Core | [`isInCore`](aima/game_theory.js), [`corePoint`](aima/game_theory.js), [`isCoreEmpty`](aima/game_theory.js) | [`game_theory.test.js`](aima/test/game_theory.test.js) |
 | §18.4.1 | Contract-Net-Protocol | [`contractNet`](aima/game_theory.js) | [`game_theory.test.js`](aima/test/game_theory.test.js) |
 | §18.4.2 | Vickrey-Auction | [`vickreyAuction`](aima/game_theory.js) | [`game_theory.test.js`](aima/test/game_theory.test.js) |
 | §18.4.3 | Voting | [`pluralityWinner`](aima/game_theory.js), [`bordaWinner`](aima/game_theory.js), [`condorcetWinner`](aima/game_theory.js) | [`game_theory.test.js`](aima/test/game_theory.test.js) |
@@ -235,6 +240,7 @@ The table has one row per algorithm, in the order of the book, and the same rows
 | §23.1.3 | N-Gram-Char-Model | [`NgramCharModel`](aima/nlp.js) | [`nlp.test.js`](aima/test/nlp.test.js) |
 | §23.3 | Chart-Parse | [`Chart`](aima/nlp.js) | [`nlp.test.js`](aima/test/nlp.test.js) |
 | §23.3 | Parsing-As-Search | [`astarSearchParsing`](aima/nlp.js), [`beamSearchParsing`](aima/nlp.js) | [`nlp.test.js`](aima/test/nlp.test.js) |
+| §23.3 | Inside-Algorithm | [`insideProbability`](aima/nlp.js) | [`nlp.test.js`](aima/test/nlp.test.js) |
 | §23 | IR-System | [`IRSystem`](aima/nlp.js) | [`nlp.test.js`](aima/test/nlp.test.js) |
 | — | Shift-Decoder | [`ShiftDecoder`](aima/nlp.js) | [`nlp.test.js`](aima/test/nlp.test.js) |
 | — | Permutation-Decoder | [`PermutationDecoder`](aima/nlp.js) | [`nlp.test.js`](aima/test/nlp.test.js) |
