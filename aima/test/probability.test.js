@@ -8,7 +8,7 @@ import {
   particleFiltering, KalmanFilter, kalmanFilter, DynamicBayesNet, om, generateCitationWorld, generateSeismicWorld,
   generateRadarWorld, FONT, render, generateImage, letterBigramModel, generateMarkovLetters, DecisionNetwork,
   InformationGatheringAgent, generateLetters, uniformEarth, markovBlanket, dSeparated,
-  forwardLikelihood,
+  forwardLikelihood, isIndependent, Factor,
 } from '../probability.js';
 import { hmmSample, hmmMixture, mazeHmm } from '../probability.js';
 import { ProbabilisticWumpusAgent } from '../probability.js';
@@ -49,6 +49,39 @@ test('enumerateJointAsk on the dentist joint distribution (Figure 12.3)', () => 
   close(PC.get(false), 0.4);
   close(enumerateJoint(['Catch'], { Toothache: T, Cavity: T }, P), 0.12);
   assert.deepEqual(eventValues({ A: 10, B: 9, C: 8 }, ['C', 'A']), [8, 10]);
+});
+
+test('isIndependent', () => {
+  const P = new JointProbDist(['X', 'Y']);
+  for (const x of [0, 1]) for (const y of [0, 1]) P.set([x, y], 0.25);
+  assert.equal(enumerateJointAsk('X', { Y: 1 }, P).showApprox(), '0: 0.5, 1: 0.5');
+  assert.ok(isIndependent(['X', 'Y'], P));
+  const Q = new JointProbDist(['X', 'Y']);
+  Q.set([0, 0], 0.25); Q.set([0, 1], 0.5); Q.set([1, 0], 0.125); Q.set([1, 1], 0.125);
+  assert.ok(!isIndependent(['X', 'Y'], Q));
+});
+
+test('isIndependent with a tolerance', () => {
+  // Weather is independent of Cavity [Section 12.4]: each entry of the joint is a product such as
+  // 0.2 * 0.6, which the conditional distributions match only up to rounding
+  const weather = { sunny: 0.6, rain: 0.1, cloudy: 0.29, snow: 0.01 };
+  const P = new JointProbDist(['Cavity', 'Weather']);
+  for (const [cavity, p] of [[true, 0.2], [false, 0.8]]) for (const [w, q] of Object.entries(weather)) P.set([cavity, w], p * q);
+  assert.ok(isIndependent(['Cavity', 'Weather'], P));
+  P.set([true, 'sunny'], 0.2 * 0.6 + 0.01); P.set([true, 'rain'], 0.2 * 0.1 - 0.01);
+  assert.ok(!isIndependent(['Cavity', 'Weather'], P));
+});
+
+test('Factor given by hand, its pointwise product and summing out (Figure 13.12)', () => {
+  const T = true, F = false, bn = new BayesNet();
+  const f1 = new Factor(['A', 'B'], [[[T, T], 0.3], [[T, F], 0.7], [[F, T], 0.9], [[F, F], 0.1]]);
+  const f2 = new Factor(['B', 'C'], [[[T, T], 0.2], [[T, F], 0.8], [[F, T], 0.6], [[F, F], 0.4]]);
+  const f3 = f1.pointwiseProduct(f2, bn);
+  const table = [[T, T, T, 0.06], [T, T, F, 0.24], [T, F, T, 0.42], [T, F, F, 0.28],
+    [F, T, T, 0.18], [F, T, F, 0.72], [F, F, T, 0.06], [F, F, F, 0.04]];
+  for (const [a, b, c, p] of table) close(f3.p({ A: a, B: b, C: c }), p, 1e-12);
+  const f4 = f3.sumOut('A', bn);
+  for (const [b, c, p] of [[T, T, 0.24], [T, F, 0.96], [F, T, 0.48], [F, F, 0.32]]) close(f4.p({ B: b, C: c }), p, 1e-12);
 });
 
 test('BayesNet and BayesNode', () => {
@@ -333,70 +366,82 @@ test('chapter 15 generative programs', () => {
   gen.forEach((c, i) => assert.equal(c, i % 2 ? 'b' : 'a'));
 });
 
+/** Drill (+10 with oil, -10 without) or pass (0); P(oil) = 0.5, and a survey reports oil with
+ * probability hit if there is oil and falseAlarm if there is none. */
 class OilNetwork extends DecisionNetwork {
-  constructor() {
-    super('drill', OilNetwork.oilGiven);
-    this.add(['Oil', '', 0.5]);
-    this.add(['Survey', '', 0.5]);
+  constructor(hit = 0.9, falseAlarm = 0.2) {
+    super('Drill', enumerationAsk, ['drill', 'pass'],
+      (action, state) => (action === 'drill' ? (state.Oil ? 10 : -10) : 0), ['Oil'],
+      [['Oil', '', 0.5], ['Survey', 'Oil', { true: hit, false: falseAlarm }]]);
   }
-
-  static oilGiven(variable, evidence) {
-    const p = evidence.includes(true) ? 1 : evidence.includes(false) ? 0 : 0.5;
-    return new ProbDist('Oil', new Map([[true, p], [false, 1 - p]]));
-  }
-
-  getUtility(action, oil) { return oil ? 10 : -10; }
-
-  getExpectedUtility(action, evidence) { return Math.max(super.getExpectedUtility(action, evidence), 0); }
 }
 
 test('DecisionNetwork expected utility (Section 16.5)', () => {
   const net = new OilNetwork();
+  // without evidence both actions are worth 0, and the first one is kept
+  close(net.getExpectedUtility('drill'), 0);
+  assert.equal(net.getExpectedUtility('pass'), 0);
   assert.equal(net.bestAction(), 'drill');
-  assert.equal(net.getExpectedUtility('drill', []), 0);
-  assert.equal(DecisionNetwork.prototype.getExpectedUtility.call(net, 'drill', [true]), 10);
-  assert.throws(() => new DecisionNetwork('drill', null).getUtility('drill', true));
+  // P(oil | survey) = 0.45 / 0.55 and P(oil | no survey) = 0.05 / 0.45
+  close(net.getExpectedUtility('drill', { Survey: true }), (10 * 0.35) / 0.55, 1e-9);
+  close(net.getExpectedUtility('drill', { Survey: false }), (-10 * 0.35) / 0.45, 1e-9);
+  assert.equal(net.bestAction({ Survey: true }), 'drill');
+  assert.equal(net.bestAction({ Survey: false }), 'pass');
+  assert.equal(net.meu({ Survey: false }), 0);
+  assert.throws(() => new DecisionNetwork('Drill', null).getUtility('drill', { Oil: true }));
 });
 
-test('DecisionNetwork edge cases: two actions of equal expected utility', () => {
-  // the network does not compare its actions: bestAction is the action it was built with (as
-  // in aima-python), so on a tie of expected utilities that action is kept
-  class Coin extends DecisionNetwork {
-    constructor(action) { super(action, () => new ProbDist('Oil', new Map([[true, 0.5], [false, 0.5]]))); }
-    getUtility(action, oil) { return oil ? 10 : -10; }
+test('DecisionNetwork with an action that affects a chance node (Section 16.5.2)', () => {
+  // the action is set as evidence, and the posterior of the parents of the utility node depends on
+  // it: P(recover) = 0.3 * 0.8 + 0.7 * 0.95 = 0.905 if treated (at a cost of 10) and
+  // 0.3 * 0.3 + 0.7 * 0.99 = 0.783 if not
+  const recoverCpt = (treatIll, treatWell, waitIll, waitWell) => ({
+    'treat,true': [treatIll, 1 - treatIll], 'treat,false': [treatWell, 1 - treatWell],
+    'wait,true': [waitIll, 1 - waitIll], 'wait,false': [waitWell, 1 - waitWell],
+  });
+  for (const infer of [enumerationAsk, eliminationAsk]) {
+    const net = new DecisionNetwork('Treat', infer, ['treat', 'wait'],
+      (action, state) => 100 * state.Recover - (action === 'treat' ? 10 : 0), ['Recover'],
+      [['Ill', '', 0.3], ['Recover', 'Treat Ill', [true, false], recoverCpt(0.8, 0.95, 0.3, 0.99)]]);
+    assert.deepEqual(net.variableValues('Treat'), ['treat', 'wait']);
+    assert.deepEqual(net.variableValues('Ill'), [true, false]);
+    close(net.getExpectedUtility('treat'), 80.5, 1e-9);
+    close(net.getExpectedUtility('wait'), 78.3, 1e-9);
+    assert.equal(net.bestAction(), 'treat');
+    close(net.meu(), 80.5, 1e-9);
+    // once the patient is known to be well, treating is not worth its cost
+    close(net.getExpectedUtility('treat', { Ill: false }), 85, 1e-9);
+    assert.equal(net.bestAction({ Ill: false }), 'wait');
   }
-  const net = new Coin('drill');
-  assert.equal(net.getExpectedUtility('drill', []), net.getExpectedUtility('skip', []));
-  assert.equal(net.bestAction(), 'drill');
-  assert.equal(new Coin('skip').bestAction(), 'skip');
 });
 
 test('InformationGatheringAgent requests information worth its cost (Figure 16.9)', () => {
+  // knowing whether there is oil is worth 0.5 * 10 + 0.5 * 0 - 0 = 5, the survey
+  // 0.55 * 10 * 0.35 / 0.55 + 0.45 * 0 - 0 = 3.5
   let costs = { Oil: 4, Survey: 2 };
   class Prospector extends InformationGatheringAgent {
     integratePercept(percept) { return percept; }
     cost(v) { return costs[v.variable]; }
     request(v) { return `ask ${v.variable}`; }
   }
-  const agent = new Prospector(new OilNetwork(), OilNetwork.oilGiven);
+  const agent = new Prospector(new OilNetwork(), enumerationAsk);
   close(agent.vpi(agent.variables[0]), 5);
-  closeAll(agent.vpiCostRatio(agent.variables), [1.25, 2.5]);
-  assert.equal(agent.execute([]), 'ask Survey');
+  close(agent.vpi(agent.variables[1]), 3.5);
+  closeAll(agent.vpiCostRatio(agent.variables), [1.25, 1.75]);
+  // the observation of best value/cost ratio is requested while it is worth its cost
+  assert.equal(agent.execute({}), 'ask Survey');
   costs = { Oil: 8, Survey: 6 };
-  assert.equal(agent.execute([]), 'drill');
+  assert.equal(agent.execute({}), 'drill');
+  // after the survey, the oil is still worth knowing; once it is known, nothing is
   costs = { Oil: 1, Survey: 1 };
-  assert.equal(agent.execute([true]), 'drill');
+  assert.equal(agent.execute({ Survey: false }), 'ask Oil');
+  assert.equal(agent.execute({ Oil: true }), 'drill');
   assert.equal(agent.vpi(agent.variables[0]), 0);
-  // equal ratios pick the first variable, whose value of information, equal to its cost, is
-  // not worth it: the agent acts
-  costs = { Oil: 5, Survey: 5 };
-  assert.equal(agent.execute([]), 'drill');
+  close(agent.vpi(agent.variables[1]), 0);
   // nothing to observe: the agent acts at once
-  const blind = new Prospector(new OilNetwork(), OilNetwork.oilGiven);
+  const blind = new Prospector(new OilNetwork(), enumerationAsk);
   blind.variables = [];
-  assert.equal(blind.execute([]), 'drill');
-  // a decision network with a single action recommends it
-  assert.equal(new DecisionNetwork('drill', null).bestAction(), 'drill');
+  assert.equal(blind.execute({}), 'drill');
 });
 
 test('edge cases: a single variable, deterministic CPTs and evidence equal to the query', () => {

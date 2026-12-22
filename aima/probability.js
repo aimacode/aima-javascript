@@ -199,6 +199,26 @@ export function enumerateJoint(variables, e, P) {
   return P.valuesOf(Y).reduce((s, y) => s + enumerateJoint(rest, extend(e, Y, y), P), 0);
 }
 
+/** Whether the variables are mutually independent in the joint distribution P: the distribution
+ * of each of them given every event of the others is its marginal. Two probabilities are taken as
+ * equal when they differ by at most tol, since a product such as 0.8 * 0.75 is not exactly 0.6 in
+ * floating point. */
+export function isIndependent(variables, P, tol = 1e-9) {
+  for (const v of variables) {
+    const marginal = enumerateJointAsk(v, {}, P);
+    for (const e of possibleEvents(variables.filter((x) => x !== v), P)) {
+      const conditional = enumerateJointAsk(v, e, P);
+      if (P.valuesOf(v).some((x) => Math.abs(conditional.get(x) - marginal.get(x)) > tol)) return false;
+    }
+  }
+  return true;
+}
+
+/** Every event of the variables over the values that P gives them. */
+function possibleEvents(variables, P) {
+  return variables.reduce((events, v) => events.flatMap((e) => P.valuesOf(v).map((x) => extend(e, v, x))), [{}]);
+}
+
 // ______________________________________________________________________________
 // Bayesian networks
 
@@ -472,9 +492,14 @@ export function enumerateAll(variables, e, bn) {
   return bn.variableValues(Y).reduce((s, y) => s + node.p(y, e) * enumerateAll(rest, extend(e, Y, y), bn), 0);
 }
 
-/** A factor over some variables of a joint distribution [Section 13.4.2]. */
+/** A factor over some variables of a joint distribution [Section 13.4.2]; cpt is a Map from the
+ * keys of the events or, to give a factor by hand, a list of [values, p] with the values of the
+ * variables in order. */
 export class Factor {
-  constructor(variables, cpt) { this.variables = variables; this.cpt = cpt; }
+  constructor(variables, cpt) {
+    this.variables = variables;
+    this.cpt = cpt instanceof Map ? cpt : new Map([...cpt].map(([values, p]) => [key(values), p]));
+  }
 
   /** The product of two factors over the union of their variables. */
   pointwiseProduct(other, bn) {
@@ -1214,68 +1239,141 @@ export function generateMarkovLetters(lam, initial, transition, rng = new RNG(5)
 // Chapter 16: decision networks and information gathering
 
 /**
- * A decision network [Section 16.5] wrapping a BayesNet: an action node and
- * an inference method infer(variable, evidence, net); subclasses give getUtility.
+ * A decision network [Section 16.5]: a Bayesian network of chance nodes, extended with a decision
+ * node, whose value is the action chosen by the agent, and a utility node, whose utility depends on
+ * the action and on the values of its chance parents. action is the name of the decision node and
+ * actions its values; the chance nodes, given as nodeSpecs or added later with add, may have the
+ * decision node among their parents, and those whose parents take other values than true and false
+ * (a decision node with other actions, for one) are given as the [name, parents, values, cpt] specs
+ * of DiscreteBayesNode. The utility is utility(action, state), where state maps each of
+ * utilityParents to its value; a subclass may override getUtility instead. infer(X, e, net) is the
+ * exact or approximate inference algorithm (e.g., enumerationAsk) that gives the posterior
+ * distribution of the chance variable X given the evidence e, the decision node included in e.
  */
 export class DecisionNetwork extends BayesNet {
-  constructor(action, infer) {
+  constructor(action, infer, actions = [true, false], utility = null, utilityParents = [], nodeSpecs = null) {
     super();
     this.action = action;
+    this.actions = [...actions];
     this.infer = infer;
+    this.utility = utility;
+    this.utilityParents = [...utilityParents];
+    for (const spec of nodeSpecs || []) this.add(spec);
   }
 
-  bestAction() { return this.action; }
+  /** Add a chance node, given as a BayesNode spec or as a 4-element spec (or an instance) of
+   * DiscreteBayesNode; its parents must be the decision node or chance nodes already in the net. */
+  add(spec) {
+    const node = spec instanceof BayesNode || spec instanceof DiscreteBayesNode ? spec
+      : spec.length === 4 ? new DiscreteBayesNode(...spec) : new BayesNode(...spec);
+    if (this.variables.includes(node.variable) || node.variable === this.action) throw new Error(`Duplicate variable ${node.variable}`);
+    if (!node.parents.every((p) => p === this.action || this.variables.includes(p))) {
+      throw new Error(`Parents of ${node.variable} must come first`);
+    }
+    this.nodes.push(node);
+    this.variables.push(node.variable);
+    for (const p of node.parents) if (p !== this.action) this.variableNode(p).children.push(node);
+  }
 
-  getUtility() { throw new Error('getUtility is not implemented'); }
+  /** The domain of v: the actions for the decision node, the values of a discrete node, true and
+   * false for a Boolean one. */
+  variableValues(v) {
+    if (v === this.action) return this.actions;
+    return this.variableNode(v).values || [true, false];
+  }
 
-  /** The expected utility of an action given the evidence. */
-  getExpectedUtility(action, evidence) {
+  /** The utility of the action when the parents of the utility node take the values in state. */
+  getUtility(action, state) {
+    if (this.utility === null) throw new Error('getUtility is not implemented');
+    return this.utility(action, state);
+  }
+
+  /** Each assignment of values to variables with its posterior probability given evidence, as
+   * [state, p], by the chain rule P(x1, ..., xk | e) = P(x1 | e) P(x2 | e, x1) ...
+   * P(xk | e, x1, ..., x(k-1)), each factor by infer. */
+  *posterior(variables, evidence) {
+    if (!variables.length) { yield [{}, 1.0]; return; }
+    const [X, ...rest] = variables;
+    const dist = X in evidence ? new Map([[evidence[X], 1.0]]) : this.infer(X, evidence, this).prob;
+    for (const [x, p] of dist) {
+      if (p > 0) for (const [state, q] of this.posterior(rest, extend(evidence, X, x))) yield [extend(state, X, x), p * q];
+    }
+  }
+
+  /** The expected utility EU(a | e) of Section 16.5.2: the decision node is set to the action, as
+   * evidence, the posterior distribution of the parents of the utility node is computed by
+   * inference, and the utility is averaged over it. */
+  getExpectedUtility(action, evidence = {}) {
     let u = 0;
-    for (const [item, p] of this.infer(action, evidence, this).prob) u += p * this.getUtility(action, item);
+    for (const [state, p] of this.posterior(this.utilityParents, extend(evidence, this.action, action))) {
+      u += p * this.getUtility(action, state);
+    }
     return u;
   }
+
+  /** The action of maximum expected utility given the evidence (the first one, in the order of
+   * actions, in a tie). */
+  bestAction(evidence = {}) {
+    let best = this.actions[0], bestU = -Infinity;
+    for (const a of this.actions) {
+      const u = this.getExpectedUtility(a, evidence);
+      if (u > bestU) { best = a; bestU = u; }
+    }
+    return best;
+  }
+
+  /** The maximum expected utility MEU(e) of the actions given the evidence. */
+  meu(evidence = {}) { return Math.max(...this.actions.map((a) => this.getExpectedUtility(a, evidence))); }
 }
 
 /**
- * INFORMATION-GATHERING-AGENT [Figure 16.9]: it requests the observation of
- * best value of information per cost while that value exceeds the cost.
- * Subclasses give integratePercept, request and cost.
+ * INFORMATION-GATHERING-AGENT [Figure 16.9]: it requests the observation of best value of
+ * information per cost while that value exceeds the cost. The evidence is an object from the
+ * variables to their values; subclasses give integratePercept, request and cost.
  */
 export class InformationGatheringAgent {
-  constructor(decnet, infer, initialEvidence = []) {
+  constructor(decnet, infer, initialEvidence = {}) {
     this.decnet = decnet;
     this.infer = infer;
-    this.observation = initialEvidence;
+    this.observation = { ...initialEvidence };
     this.variables = decnet.nodes;
   }
 
+  /** Integrate the percept into the evidence, and return the new evidence. */
   integratePercept() { throw new Error('integratePercept is not implemented'); }
 
+  /** The value of the random variable as the next percept. */
   request() { throw new Error('request is not implemented'); }
 
+  /** The cost of obtaining the evidence through tests, consultants or questions. */
   cost() { throw new Error('cost is not implemented'); }
 
+  /** Without variables to observe there is no request to make, and the agent takes the best action. */
   execute(percept) {
     this.observation = this.integratePercept(percept);
-    // nothing left to observe: act at once
-    if (!this.variables.length) return this.decnet.bestAction();
+    if (!this.variables.length) return this.decnet.bestAction(this.observation);
     const ratios = this.vpiCostRatio(this.variables);
     let j = 0;
     ratios.forEach((r, i) => { if (r > ratios[j]) j = i; });
     const variable = this.variables[j];
     if (this.vpi(variable) > this.cost(variable)) return this.request(variable);
-    return this.decnet.bestAction();
+    return this.decnet.bestAction(this.observation);
   }
 
+  /** The value of information to cost ratio of each variable. */
   vpiCostRatio(variables) { return variables.map((v) => this.vpi(v) / this.cost(v)); }
 
-  /** The value of perfect information of a variable [Equation 16.10]. */
+  /** The value of perfect information of the node variable given the current evidence e
+   * [Section 16.6.2], VPI_e(E) = sum_k P(E = e_k | e) MEU(e, E = e_k) - MEU(e); it is 0 if the
+   * variable has been observed already. */
   vpi(variable) {
-    let vpi = 0;
-    for (const [item, p] of this.infer(variable, this.observation, this.decnet).prob) {
-      vpi += p * this.decnet.getExpectedUtility(variable, [...this.observation, item]);
+    const name = variable.variable;
+    if (name in this.observation) return 0;
+    let value = 0;
+    for (const [x, p] of this.infer(name, this.observation, this.decnet).prob) {
+      if (p > 0) value += p * this.decnet.meu(extend(this.observation, name, x));
     }
-    return vpi - this.decnet.getExpectedUtility(variable, this.observation);
+    return value - this.decnet.meu(this.observation);
   }
 }
 

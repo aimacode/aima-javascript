@@ -131,14 +131,14 @@ export function mixedNashEquilibria(payoff1, payoff2, tol = 1e-9) {
 }
 
 /**
- * Maximize sum(w) subject to A w <= 1, w >= 0 by the simplex method with
- * Bland's rule; returns the primal solution w and the dual solution u.
+ * Maximize c w (sum(w) by default) subject to A w <= 1, w >= 0 by the simplex method with
+ * Bland's rule; returns the primal solution w, the dual solution u and the optimal value.
  */
-function simplexMaxOnes(A) {
+function simplexMaxOnes(A, c = null) {
   const m = A.length, n = A[0].length, eps = 1e-12;
   // tableau rows: [A | I | 1]; objective row: [-1 ... -1 | 0 ... 0 | 0]
   const T = A.map((row, i) => [...row, ...Array.from({ length: m }, (_, k) => (k === i ? 1 : 0)), 1]);
-  const z = [...Array(n).fill(-1), ...Array(m).fill(0), 0];
+  const z = [...(c ? c.map((x) => -x) : Array(n).fill(-1)), ...Array(m).fill(0), 0];
   const basis = Array.from({ length: m }, (_, i) => n + i);
   for (;;) {
     let e = -1;
@@ -221,30 +221,23 @@ export function isInCore(players, v, payoff) {
 
 /**
  * A payoff vector in the core of the cooperative game (players, v) [Section 18.3], as a Map
- * player -> share, or null if the core is empty. It solves the linear program that minimizes
- * sum_i x_i subject to x(C) >= v(C) for every nonempty coalition C, the grand coalition included:
- * the core is nonempty if and only if the minimum is v(N), and then every optimal x is in the
- * core. The constraints of the singletons bound each x_i from below, so the minimum is attained at
- * a vertex, where n of the constraints are tight; the program is solved exactly by enumerating
- * these vertices, which takes C(2^n - 1, n) linear systems and so suits the games of a few
- * players of the book.
+ * player -> share, or null if the core is empty. The linear program minimizes sum_i x_i subject to
+ * x(C) >= v(C) for every nonempty coalition C, the grand coalition included: the core is nonempty
+ * if and only if the minimum is v(N), and then every optimal x is in the core. With
+ * x_i = v({i}) + z_i the program becomes min sum_i z_i subject to z(C) >= b(C) = v(C) - sum_{i in C}
+ * v({i}) and z >= 0, whose dual, max sum_C b(C) y_C subject to sum_{C contains i} y_C <= 1 and
+ * y >= 0, starts feasible at y = 0; the simplex method solves it, and z is its dual solution.
  */
 export function corePoint(players, v) {
-  const n = players.length;
   const coalitions = [];
-  for (let size = 1; size <= n; size++) coalitions.push(...combinations(players, size));
-  const rows = coalitions.map((c) => players.map((i) => (c.includes(i) ? 1 : 0)));
-  const values = coalitions.map((c) => v(new Set(c)));
-  const tol = 1e-9 * Math.max(1, ...values.map(Math.abs));
-  let best = null, bestSum = Infinity;
-  for (const tight of combinations(coalitions.map((_, k) => k), n)) {
-    const x = solveLinear(tight.map((k) => rows[k]), tight.map((k) => values[k]));
-    if (!x || !rows.every((row, k) => row.reduce((s, a, i) => s + a * x[i], 0) >= values[k] - tol)) continue;
-    const sum = x.reduce((a, b) => a + b, 0);
-    if (sum < bestSum - tol) { best = x; bestSum = sum; }
-  }
-  if (best === null || bestSum > v(new Set(players)) + tol) return null;
-  return new Map(players.map((i, k) => [i, best[k] + 0]));
+  for (let size = 1; size <= players.length; size++) coalitions.push(...combinations(players, size));
+  const single = players.map((i) => v(new Set([i])));
+  const b = coalitions.map((c) => v(new Set(c)) - c.reduce((s, i) => s + single[players.indexOf(i)], 0));
+  const rows = players.map((i) => coalitions.map((c) => (c.includes(i) ? 1 : 0)));
+  const { u, value } = simplexMaxOnes(rows, b);
+  const grand = v(new Set(players)), total = value + single.reduce((s, x) => s + x, 0);
+  if (total > grand + 1e-9 * Math.max(1, Math.abs(grand))) return null;
+  return new Map(players.map((i, k) => [i, single[k] + u[k] + 0]));
 }
 
 /**
