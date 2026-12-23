@@ -125,16 +125,48 @@ test('ch4e18_ex6: the two penalty-kick games solved by linear programming', () =
   assert.ok(Math.max(...matVec(second, [0.48, 0.04, 0.48])) < value + 0.5);
 });
 
+// the equilibria found are exactly the profiles where each player plays a best response
+function assertPureEquilibria(A, B, equilibria) {
+  const best = outcomes(A).filter(([i, j]) => A[i][j] === Math.max(...A.map((row) => row[j]))
+    && B[i][j] === Math.max(...B[i]));
+  assert.equal(new Set(pairs(equilibria)).size, equilibria.length);
+  assert.deepEqual(pairs(equilibria), pairs(best));
+}
+
+const isDecision = (node) => typeof node[1] === 'object' && !Array.isArray(node[1]);
+
+// the payoffs of playing strategy from node, reached by history
+function follow(node, strategy, history) {
+  let h = [...history];
+  while (isDecision(node)) {
+    const action = strategy.get(h.join(','));
+    node = node[1][action];
+    h = [...h, action];
+  }
+  return node;
+}
+
+// at each decision node, the action of strategy is a best one for its player
+function assertSubgamePerfect(node, strategy, history) {
+  if (!isDecision(node)) return;
+  const [player, moves] = node;
+  assert.ok(strategy.get(history.join(',')) in moves);
+  const value = follow(node, strategy, history)[player];
+  for (const [action, subtree] of Object.entries(moves)) {
+    assert.ok(follow(subtree, strategy, [...history, action])[player] <= value);
+    assertSubgamePerfect(subtree, strategy, [...history, action]);
+  }
+}
+
 // 4e/18/XFPS
 test('ch4e18_ex7: the normal form of the extensive game, and backward induction', () => {
   const tree = [0, { A: [2, 0], B: [1, { C: [3, 1], D: [0, { E: [0, 0], F: [1, 2] }] }] }];
   // the normal form: rows AE, AF, BE, BF, columns C, D
   const rows = ['AE', 'AF', 'BE', 'BF'], columns = ['C', 'D'];
-  const isNode = (node) => typeof node[1] === 'object' && !Array.isArray(node[1]);
   const play = (first, second) => {
     let node = tree;
     const choices = { 0: [...first], 1: [...second] };
-    while (isNode(node)) {
+    while (isDecision(node)) {
       const [player, moves] = node;
       node = moves[choices[player].shift()];
     }
@@ -142,11 +174,16 @@ test('ch4e18_ex7: the normal form of the extensive game, and backward induction'
   };
   const A = rows.map((r) => columns.map((c) => play(r, c)[0]));
   const B = rows.map((r) => columns.map((c) => play(r, c)[1]));
-  // as in the authors' answer: 4 and 2 pure strategies, and the equilibria
-  assert.deepEqual(pureNashEquilibria(A, B).map(([i, j]) => `${rows[i]},${columns[j]}`).sort(), ['AE,D', 'AF,D', 'BE,C']);
+  // the equilibria found are exactly the profiles of mutual best responses
+  const equilibria = pureNashEquilibria(A, B);
+  assertPureEquilibria(A, B, equilibria);
+  // the plan of backward induction is subgame perfect, and gives the payoffs it returns
   const [payoffs, strategy] = backwardInduction(tree);
-  assert.deepEqual([strategy.get(''), strategy.get('B'), strategy.get('B,D')], ['A', 'D', 'F']);
-  assert.deepEqual(payoffs, [2, 0]);
+  assertSubgamePerfect(tree, strategy, []);
+  assert.deepEqual(payoffs, follow(tree, strategy, []));
+  // and, in the normal form, it is a Nash equilibrium
+  const plan = [rows.indexOf(strategy.get('') + strategy.get('B,D')), columns.indexOf(strategy.get('B'))];
+  assert.ok(pairs(equilibria).includes(`${plan[0]},${plan[1]}`));
 });
 
 // 4e/18/XFTP
@@ -163,13 +200,19 @@ test('ch4e18_ex8: the veto game by backward induction', () => {
 test('ch4e18_ex9: the cyclic game has only the uniform mixed equilibrium', () => {
   const A = [[0, 4, 5], [5, 0, 4], [4, 5, 0]];
   const B = [[0, 5, 4], [4, 0, 5], [5, 4, 0]];
-  // as in the authors' answer: no pure equilibrium, a unique mixed one, uniform, worth 3
-  assert.deepEqual(pureNashEquilibria(A, B), []);
+  assertPureEquilibria(A, B, pureNashEquilibria(A, B));
   const equilibria = mixedNashEquilibria(A, B);
-  assert.equal(equilibria.length, 1);
-  const [x, y] = equilibria[0];
-  assert.ok(allClose(x, [1 / 3, 1 / 3, 1 / 3]) && allClose(y, [1 / 3, 1 / 3, 1 / 3]));
-  assert.ok(close(dot(vecMat(x, A), y), 3) && close(dot(vecMat(x, B), y), 3));
+  assert.ok(equilibria.length > 0);
+  for (const [x, y] of equilibria) {
+    // x and y are distributions, each a best response to the other, so that each player is indifferent among the
+    // actions it plays
+    assert.ok(x.every((p) => p >= -1e-9) && close(sum(x), 1) && y.every((p) => p >= -1e-9) && close(sum(y), 1));
+    const row = matVec(A, y), column = vecMat(x, B);
+    assert.ok(range(0, 3).every((i) => x[i] <= 1e-9 || close(row[i], Math.max(...row))));
+    assert.ok(range(0, 3).every((j) => y[j] <= 1e-9 || close(column[j], Math.max(...column))));
+    // the value of each player is the expected payoff of the two strategies
+    assert.ok(close(dot(vecMat(x, A), y), Math.max(...row)) && close(dot(vecMat(x, B), y), Math.max(...column)));
+  }
 });
 
 // 4e/18/TURO

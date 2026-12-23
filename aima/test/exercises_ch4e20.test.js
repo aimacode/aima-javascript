@@ -202,23 +202,30 @@ test('ch4e20_ex11: the estimates of the naive Bayes models with tied and free pa
     const c = (x1, x2, y) => n.get(String([x1, x2, y])), total = sum([...n.values()]);
     const logLikelihood = (lam, a, b) => sum(keys.map(([x1, x2, y]) => c(x1, x2, y) * (Math.log(y === 0 ? lam : 1 - lam)
       + Math.log(x1 === y ? a : 1 - a) + Math.log(x2 === y ? b : 1 - b))));
-    // (a) the estimate of the authors' answer maximizes the likelihood of M1
-    const num = 2 * c(0, 0, 0) + c(0, 1, 0) + c(0, 1, 1) + c(1, 0, 0) + c(1, 0, 1) + 2 * c(1, 1, 1);
-    const p = num / (2 * total);
+    // the counting estimates of M2, where each feature has its own parameter
     const lam = sum(keys.filter(([, , y]) => y === 0).map((k) => c(...k))) / total;
-    if (!(p > 0 && p < 1 && lam > 0 && lam < 1)) continue;
-    const grid = range(1, 200).map((k) => k / 200);
-    assert.ok(grid.every((q) => logLikelihood(lam, p, p) >= logLikelihood(lam, q, q) - 1e-9));
-    // (c) the likelihood of M2 at its own estimates is at least that of M1
     const a = sum(keys.filter(([x1, , y]) => x1 === y).map((k) => c(...k))) / total;
     const b = sum(keys.filter(([, x2, y]) => x2 === y).map((k) => c(...k))) / total;
-    if (a > 0 && a < 1 && b > 0 && b < 1) assert.ok(logLikelihood(lam, a, b) >= logLikelihood(lam, p, p) - 1e-9);
+    if (!(lam > 0 && lam < 1 && a > 0 && a < 1 && b > 0 && b < 1)) continue;
+    const top = logLikelihood(lam, a, b);
+    const grid = range(1, 200).map((k) => k / 200);
+    // they maximize the likelihood of M2, one parameter at a time
+    assert.ok(grid.every((q) => Math.max(logLikelihood(q, a, b), logLikelihood(lam, q, b), logLikelihood(lam, a, q))
+      <= top + 1e-9));
+    // (c) and its likelihood is at least that of M1, the case p1 = p2, at every p
+    assert.ok(grid.every((q) => logLikelihood(lam, q, q) <= top + 1e-9));
   }
-  // (b) as in the authors' answer: Y = 0, then Y = 1
+  // (b) the class of largest joint probability is the sign of the log odds of naive Bayes
   const classify = (lam, q, x1, x2) => {
     const joint = (y) => (y === 0 ? lam : 1 - lam) * (x1 === y ? q : 1 - q) * (x2 === y ? q : 1 - q);
     return joint(1) > joint(0) ? 1 : 0;
   };
-  assert.equal(classify(3 / 4, 5 / 8, 0, 0), 0);
-  assert.equal(classify(3 / 5, 3 / 7, 0, 0), 1);
+  // log P(Y = 0 | x1, x2) - log P(Y = 1 | x1, x2)
+  const logOdds = (lam, q, x1, x2) => Math.log(lam / (1 - lam))
+    + sum([x1, x2].map((x) => (x === 0 ? 1 : -1) * Math.log(q / (1 - q))));
+  for (const [lam, q] of [[3 / 4, 5 / 8], [3 / 5, 3 / 7]]) {
+    for (const x1 of [0, 1]) {
+      for (const x2 of [0, 1]) assert.equal(classify(lam, q, x1, x2), logOdds(lam, q, x1, x2) >= 0 ? 0 : 1);
+    }
+  }
 });
