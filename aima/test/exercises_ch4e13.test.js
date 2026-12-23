@@ -706,8 +706,8 @@ test('ch4e13_ex31: the factors of elimination in the order U, V, W, T, X, and th
 });
 
 /** The search of the authors' answer: a state is the list of the variables eliminated so far, an
- * action eliminates one more, and its cost is the size of the table of the factor that the
- * elimination creates. */
+ * action eliminates one more, and its cost is the size of the table that the join step creates,
+ * i.e., of the product of the factors that mention the variable, before it is summed out. */
 class EliminationOrder extends Problem {
   constructor(bn, X, e) {
     super([]);
@@ -720,17 +720,22 @@ class EliminationOrder extends Problem {
   pathCost(c, state1, action, state2) {
     const trace = [], rest = this.hidden.filter((v) => !state2.includes(v));
     eliminationAsk(this.X, this.e, this.bn, { order: [...state2, ...rest], trace });
-    return c + 2 ** trace[state1.length][1].size;
+    const [v, scope] = trace[state1.length];
+    return c + 2 ** new Set([...scope, v]).size;
   }
 }
 
 // 4e/13/ELMO
 test('ch4e13_ex33: the cheapest elimination order, found by uniform-cost search', () => {
   const net = dag('A->B B->C B->D C->E D->E', '', new RNG(33));
-  const node = uniformCostSearch(new EliminationOrder(net, 'D', { E: T, C: T }));
-  // first A and then B, with cost 2 + 2 = 4, as in the authors' answer
+  const problem = new EliminationOrder(net, 'D', { E: T, C: T });
+  const node = uniformCostSearch(problem);
+  // first A and then B, with cost 4 + 4 = 8, as in the authors' answer
   assert.deepEqual(node.state, ['A', 'B']);
-  assert.equal(node.pathCost, 4);
+  assert.equal(node.pathCost, 8);
+  // first B and then A costs 8 + 4 = 12
+  const cost = problem.pathCost(0, [], 'B', ['B']);
+  assert.equal(problem.pathCost(cost, ['B'], 'A', ['B', 'A']), 12);
 });
 
 // 4e/13/TANB
